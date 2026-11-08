@@ -1,0 +1,136 @@
+import { Theme } from "theme.slint";
+import { Printer } from "printer.slint";
+import { Btn, Card } from "widgets.slint";
+
+component Stepper inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <string> minus;
+    in property <string> plus;
+    in property <string> reset;
+    callback dec();
+    callback inc();
+    callback do-reset();
+
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 6px;
+        Text {
+            width: 92px;
+            text: root.title;
+            color: Theme.muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Btn {
+            width: 64px;
+            text: root.minus;
+            text-size: 13px;
+            clicked => {
+                root.dec();
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Btn {
+            width: 64px;
+            text: root.plus;
+            text-size: 13px;
+            clicked => {
+                root.inc();
+            }
+        }
+        Btn {
+            width: 60px;
+            text: root.reset;
+            text-size: 12px;
+            clicked => {
+                root.do-reset();
+            }
+        }
+    }
+}
+
+// Adjustments for the running print: speed, flow and Z-offset.
+export component TunePage inherits VerticalLayout {
+    callback back();
+
+    spacing: 6px;
+
+    Stepper {
+        vertical-stretch: 1;
+        title: "Скорость";
+        value: Printer.speed-factor + "%";
+        minus: "−10";
+        plus: "+10";
+        reset: "100%";
+        dec => {
+            Printer.set-speed(max(10, Printer.speed-factor - 10));
+        }
+        inc => {
+            Printer.set-speed(min(300, Printer.speed-factor + 10));
+        }
+        do-reset => {
+            Printer.set-speed(100);
+        }
+    }
+    Stepper {
+        vertical-stretch: 1;
+        title: "Поток";
+        value: Printer.flow-factor + "%";
+        minus: "−1";
+        plus: "+1";
+        reset: "100%";
+        dec => {
+            Printer.set-flow(max(50, Printer.flow-factor - 1));
+        }
+        inc => {
+            Printer.set-flow(min(150, Printer.flow-factor + 1));
+        }
+        do-reset => {
+            Printer.set-flow(100);
+        }
+    }
+    Stepper {
+        vertical-stretch: 1;
+        title: "Z-offset";
+        value: Printer.z-offset-text;
+        minus: "−0.01";
+        plus: "+0.01";
+        reset: "0";
+        dec => {
+            Printer.z-adjust(-0.01);
+        }
+        inc => {
+            Printer.z-adjust(0.01);
+        }
+        do-reset => {
+            Printer.z-reset();
+        }
+    }
+    HorizontalLayout {
+        height: 36px;
+        spacing: 6px;
+        Text {
+            text: "Меняется только текущая печать";
+            color: Theme.muted;
+            font-size: 11px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Btn {
+            width: 110px;
+            text: "Назад";
+            clicked => {
+                root.back();
+            }
+        }
+    }
+}

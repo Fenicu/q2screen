@@ -1,0 +1,157 @@
+import { Theme } from "theme.slint";
+import { Printer } from "printer.slint";
+import { Btn, Card } from "widgets.slint";
+
+// Load / unload / purge for an external spool (no QIDI Box), built on the printer's own
+// macros: MOVE_TO_TRASH parks over the purge chute, CLEAR_NOZZLE purges and wipes.
+export component FilamentPage inherits HorizontalLayout {
+    in-out property <int> temp: 260;
+    property <bool> free: !Printer.job-running;
+    // Heat first only when the nozzle is noticeably colder than the chosen temperature
+    property <string> heat: Printer.nozzle-temp < root.temp - 10 ? "M109 S" + root.temp + "\n" : "";
+    // CLEAR_NOZZLE wipes on the tab at the back of the bed and its silicone brush, which only
+    // line up with the nozzle at the height a full G28 leaves (QIDI's homing_override ends with
+    // G1 Z20). QIDI's PRINT_START and K3D's POEHALI both call it right after G28.
+    property <string> to-wipe-height: Printer.homed-all ? "G90\nG1 Z20 F600\n" : "G28\n";
+
+    function run(note: string, script: string) {
+        Printer.gcode(script);
+        if (root.free) {
+            Printer.toast = note;
+        }
+    }
+
+    spacing: 6px;
+
+    Card {
+        horizontal-stretch: 2;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 5px;
+            Text {
+                text: "Материал";
+                color: Theme.muted;
+                font-size: 12px;
+            }
+            GridLayout {
+                spacing: 5px;
+                Row {
+                    Btn {
+                        text: "PLA\n220°";
+                        text-size: 12px;
+                        base: root.temp == 220 ? Theme.accent : Theme.card2;
+                        fg: root.temp == 220 ? Theme.on-accent : Theme.text;
+                        clicked => {
+                            root.temp = 220;
+                        }
+                    }
+                    Btn {
+                        text: "PETG\n240°";
+                        text-size: 12px;
+                        base: root.temp == 240 ? Theme.accent : Theme.card2;
+                        fg: root.temp == 240 ? Theme.on-accent : Theme.text;
+                        clicked => {
+                            root.temp = 240;
+                        }
+                    }
+                }
+                Row {
+                    Btn {
+                        text: "ABS/ASA\n260°";
+                        text-size: 12px;
+                        base: root.temp == 260 ? Theme.accent : Theme.card2;
+                        fg: root.temp == 260 ? Theme.on-accent : Theme.text;
+                        clicked => {
+                            root.temp = 260;
+                        }
+                    }
+                    Btn {
+                        text: "TPU\n230°";
+                        text-size: 12px;
+                        base: root.temp == 230 ? Theme.accent : Theme.card2;
+                        fg: root.temp == 230 ? Theme.on-accent : Theme.text;
+                        clicked => {
+                            root.temp = 230;
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "Сопло " + round(Printer.nozzle-temp) + "°" + (Printer.nozzle-target > 0 ? " → " + round(Printer.nozzle-target) + "°" : "");
+                color: Theme.text;
+                font-size: 12px;
+            }
+            Btn {
+                height: 28px;
+                text: "Выключить нагрев";
+                text-size: 12px;
+                enabled: root.free;
+                clicked => {
+                    Printer.gcode("M104 S0");
+                }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 3;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 6px;
+            if Printer.job-running: Text {
+                text: "Во время печати недоступно";
+                color: Theme.warn;
+                font-size: 11px;
+            }
+            GridLayout {
+                spacing: 6px;
+                vertical-stretch: 1;
+                Row {
+                    Btn {
+                        text: "Загрузить";
+                        enabled: root.free;
+                        clicked => {
+                            root.run("Загрузка: нагрев до " + root.temp + "°…",
+                                "MOVE_TO_TRASH\nM109 S" + root.temp + "\nM83\nG1 E60 F300\nG1 E30 F150\nG1 E-2 F1800\nM400");
+                        }
+                    }
+                    Btn {
+                        text: "Выгрузить";
+                        enabled: root.free;
+                        clicked => {
+                            root.run("Выгрузка: нагрев до " + root.temp + "°…",
+                                "MOVE_TO_TRASH\nM109 S" + root.temp + "\nM83\nG1 E10 F300\nG1 E-15 F2400\nG4 P1500\nG1 E-60 F1200\nM400");
+                        }
+                    }
+                }
+                Row {
+                    Btn {
+                        text: "Выдавить 10";
+                        enabled: root.free;
+                        clicked => {
+                            root.run("Выдавливаю 10 мм", "MOVE_TO_TRASH\n" + root.heat + "M83\nG1 E10 F300");
+                        }
+                    }
+                    Btn {
+                        text: "Втянуть 10";
+                        enabled: root.free;
+                        clicked => {
+                            root.run("Втягиваю 10 мм", root.heat + "M83\nG1 E-10 F600");
+                        }
+                    }
+                }
+                Row {
+                    Btn {
+                        colspan: 2;
+                        text: "Очистить сопло";
+                        enabled: root.free;
+                        clicked => {
+                            root.run("Очистка сопла при " + root.temp + "°…",
+                                root.to-wipe-height + "CLEAR_NOZZLE HOTEND=" + root.temp + "\nM104 S0\nM106 S0");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

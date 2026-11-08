@@ -1,0 +1,194 @@
+// Everything the pages show and every action they can request.
+// Rust fills the properties and handles the callbacks.
+
+export struct FileItem {
+    path: string,
+    title: string,
+    subtitle: string,
+    thumb: image,
+    has-thumb: bool,
+}
+
+// One object of the running print, as EXCLUDE_OBJECT knows it.
+// x, y, w, h: its footprint as fractions of the bed (y from the front edge).
+export struct PrintObject {
+    name: string,
+    title: string,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    // printing | waiting | excluded
+    state: string,
+}
+
+export struct WifiItem {
+    ssid: string,
+    info: string,
+    secured: bool,
+    saved: bool,
+    current: bool,
+}
+
+export global Printer {
+    // Link
+    in-out property <bool> connected;
+    // false: commands are not sent (development PC talking to a real printer)
+    in-out property <bool> control-enabled;
+    in-out property <string> klippy-text: "—";
+
+    // Header
+    in-out property <string> state-text: "Подключение…";
+    // standby | printing | paused | complete | cancelled | error | offline
+    in-out property <string> state-kind: "offline";
+
+    // Heaters
+    in-out property <float> nozzle-temp;
+    in-out property <float> nozzle-target;
+    in-out property <float> bed-temp;
+    in-out property <float> bed-target;
+    in-out property <float> chamber-temp;
+    in-out property <float> chamber-target;
+
+    // Job
+    in-out property <bool> job-active;
+    // printing or paused: motion and heater commands are locked
+    in-out property <bool> job-running;
+    in-out property <string> filename;
+    in-out property <float> progress;
+    in-out property <int> layer;
+    in-out property <int> total-layers;
+    in-out property <string> elapsed: "—";
+    in-out property <string> remaining: "—";
+    in-out property <string> message;
+    in-out property <string> z-offset-text: "0.000";
+    in-out property <image> job-thumb;
+    in-out property <bool> job-has-thumb;
+    in-out property <[PrintObject]> objects;
+
+    // Light and fans (speed 0..1)
+    in-out property <bool> light-on;
+    in-out property <float> fan-part;
+    in-out property <float> fan-aux;
+    in-out property <float> fan-chamber;
+    // Speed and flow factors, percent
+    in-out property <int> speed-factor: 100;
+    in-out property <int> flow-factor: 100;
+
+    // Filament runout: the print is paused and the sensor sees no filament
+    in-out property <bool> filament-detected: true;
+    in-out property <bool> runout;
+    // Nozzle temperature the print resumes at (saved by QIDI's PAUSE)
+    in-out property <int> resume-temp;
+
+    // A finished job still shown: complete | cancelled | error, or "" (none)
+    in-out property <string> finish-kind;
+    in-out property <string> finish-text;
+
+    // Klipper is connected and ready; otherwise its own message
+    in-out property <bool> klippy-ready;
+    in-out property <string> klippy-message;
+
+    // Motion
+    in-out property <string> position: "—";
+    // X, Y and Z are all homed
+    in-out property <bool> homed-all;
+
+    // Files: date | name | printed
+    // Newest finished job from the history (main screen when idle); empty path = none
+    in-out property <string> last-path;
+    in-out property <string> last-title;
+    // ok | warn | err
+    in-out property <string> last-status;
+    in-out property <string> last-info;
+    in-out property <string> last-detail;
+    in-out property <bool> last-exists;
+    in-out property <image> last-thumb;
+    in-out property <bool> last-has-thumb;
+
+    in-out property <string> files-sort: "date";
+    in-out property <[FileItem]> files;
+    in-out property <string> sel-path;
+    in-out property <string> sel-title;
+    in-out property <string> sel-info;
+    in-out property <image> sel-thumb;
+    in-out property <bool> sel-has-thumb;
+
+    // Short message shown under the header for a few seconds
+    in-out property <string> toast;
+    // Local time of the printer, HH:MM
+    in-out property <string> clock;
+
+    callback gcode(string);
+    callback z-adjust(float);
+    callback z-reset();
+    callback print-start(string);
+    callback pause();
+    callback resume();
+    callback cancel();
+    callback estop();
+    callback firmware-restart();
+    callback klipper-restart();
+    callback refresh-files();
+    callback select-file(string);
+    callback set-files-sort(string);
+    callback exclude-object(string);
+    // heater: nozzle | bed | chamber; °C, 0 = off
+    callback set-temp(string, int);
+    callback set-light(bool);
+    // fan: part | aux | chamber; speed 0..1
+    callback set-fan(string, float);
+    // percent
+    callback set-speed(int);
+    callback set-flow(int);
+    // Only while the print is paused (the runout screen loads and unloads filament)
+    callback paused-gcode(string);
+    // Print the last file again / clear the finished job from the status page
+    callback reprint();
+    callback clear-job();
+}
+
+export global Net {
+    // false on a development PC: the page shows `unavailable-text`
+    in-out property <bool> available;
+    in-out property <string> unavailable-text;
+    in-out property <bool> eth-up;
+    in-out property <string> eth-text: "—";
+    in-out property <bool> wifi-up;
+    in-out property <string> wifi-text: "—";
+    in-out property <bool> scanning;
+    in-out property <[WifiItem]> networks;
+
+    callback refresh();
+    callback scan();
+    // psk "" = use the saved network, or an open one
+    callback connect(string, string);
+    callback forget(string);
+}
+
+export global Screen {
+    in-out property <bool> sleeping;
+    // 0 = never
+    in-out property <int> sleep-minutes: 5;
+    in-out property <int> brightness: 80;
+
+    // Any touch on a control: keeps the screen awake
+    callback activity();
+    callback set-sleep(int);
+    callback set-brightness(int);
+}
+
+// On-screen keyboard text (edited in Rust: Slint has no substring)
+export global Kb {
+    in-out property <string> text;
+    // what the field shows: the text or dots
+    in-out property <string> shown;
+    in-out property <bool> reveal;
+    // 8..63 characters, as WPA requires
+    in-out property <bool> valid;
+
+    callback key(string);
+    callback backspace();
+    callback toggle-reveal();
+    callback clear();
+}

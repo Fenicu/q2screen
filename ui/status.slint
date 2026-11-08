@@ -1,0 +1,306 @@
+import { Theme } from "theme.slint";
+import { Printer } from "printer.slint";
+import { Btn, TempTile, Bar, Card, Thumb } from "widgets.slint";
+
+// Klipper is not ready (shutdown, error, starting) or Moonraker is unreachable.
+component KlipperProblem inherits Card {
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        Text {
+            text: Printer.state-text;
+            color: Printer.state-kind == "standby" ? Theme.text : Theme.err;
+            font-size: 18px;
+            font-weight: 700;
+        }
+        Text {
+            text: !Printer.connected ? "Moonraker не отвечает. Экран переподключится сам, как только он появится."
+                : Printer.klippy-message != "" ? Printer.klippy-message
+                : "Подождите, Klipper загружается.";
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+            overflow: elide;
+        }
+        if Printer.connected: HorizontalLayout {
+            height: 38px;
+            spacing: 6px;
+            Btn {
+                text: "Перезапуск прошивки";
+                text-size: 13px;
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Printer.firmware-restart();
+                }
+            }
+            Btn {
+                text: "Перезапуск Klipper";
+                text-size: 13px;
+                clicked => {
+                    Printer.klipper-restart();
+                }
+            }
+        }
+    }
+}
+
+export component StatusPage inherits VerticalLayout {
+    callback ask-cancel();
+    // "Напечатать снова" for the last print (asks first: the bed may not be empty)
+    callback ask-reprint-last();
+    // The last print's card on the files page
+    callback open-last();
+    callback open-objects();
+    callback open-tune();
+    // nozzle | bed | chamber
+    callback edit-temp(string);
+
+    spacing: 6px;
+
+    if !Printer.connected || !Printer.klippy-ready: KlipperProblem {
+        vertical-stretch: 1;
+    }
+
+    if Printer.connected && Printer.klippy-ready: HorizontalLayout {
+        height: 54px;
+        spacing: 6px;
+        TempTile {
+            title: "Сопло";
+            clicked => {
+                root.edit-temp("nozzle");
+            }
+            current: Printer.nozzle-temp;
+            target: Printer.nozzle-target;
+        }
+        TempTile {
+            title: "Стол";
+            clicked => {
+                root.edit-temp("bed");
+            }
+            current: Printer.bed-temp;
+            target: Printer.bed-target;
+        }
+        TempTile {
+            title: "Камера";
+            clicked => {
+                root.edit-temp("chamber");
+            }
+            current: Printer.chamber-temp;
+            target: Printer.chamber-target;
+        }
+    }
+
+    // Idle: the last print from the job history
+    if Printer.connected && Printer.klippy-ready && !Printer.job-active && Printer.last-path != "": Card {
+        vertical-stretch: 1;
+        HorizontalLayout {
+            padding: 8px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Thumb {
+                    width: 120px;
+                    height: 120px;
+                    source: Printer.last-thumb;
+                    has-image: Printer.last-has-thumb;
+                    TouchArea {
+                        clicked => {
+                            if (Printer.last-exists) {
+                                root.open-last();
+                            }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Последняя печать";
+                    color: Theme.muted;
+                    font-size: 11px;
+                }
+                Text {
+                    text: Printer.last-title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    max-height: 42px;
+                }
+                Text {
+                    text: Printer.last-info;
+                    color: Printer.last-status == "ok" ? Theme.ok : Printer.last-status == "warn" ? Theme.warn : Theme.err;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+                Text {
+                    text: Printer.last-detail;
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+                if Printer.last-exists: HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    Btn {
+                        text: "Напечатать снова";
+                        text-size: 13px;
+                        base: Theme.accent;
+                        fg: Theme.on-accent;
+                        horizontal-stretch: 2;
+                        clicked => {
+                            root.ask-reprint-last();
+                        }
+                    }
+                    Btn {
+                        text: "Подробнее";
+                        text-size: 13px;
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.open-last();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if Printer.connected && Printer.klippy-ready && (Printer.job-active || Printer.last-path == ""): Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+
+            HorizontalLayout {
+                height: 66px;
+                spacing: 8px;
+                if Printer.job-active: Thumb {
+                    width: 66px;
+                    source: Printer.job-thumb;
+                    has-image: Printer.job-has-thumb;
+                }
+                VerticalLayout {
+                    spacing: 3px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: Printer.job-active ? Printer.filename : "Нет активной печати";
+                            color: Printer.job-active ? Theme.text : Theme.muted;
+                            font-size: 13px;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: Printer.job-active ? round(Printer.progress * 100) + "%" : "";
+                            color: Printer.finish-kind == "complete" ? Theme.ok : Theme.accent;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+                    }
+                    if Printer.job-active: Bar {
+                        value: Printer.progress;
+                    }
+                    Text {
+                        text: Printer.message != "" ? Printer.message
+                            : Printer.job-active && Printer.total-layers > 0 ? "Слой " + Printer.layer + " из " + Printer.total-layers
+                            : "";
+                        color: Printer.message != "" ? Theme.warn : Theme.muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: Printer.job-running ? "Прошло " + Printer.elapsed + " · осталось " + Printer.remaining
+                            + " · скорость " + Printer.speed-factor + "%"
+                            : "";
+                        color: Theme.muted;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+            }
+
+            // Running: print controls
+            if Printer.job-running: HorizontalLayout {
+                height: 34px;
+                spacing: 5px;
+                Btn {
+                    text: Printer.state-kind == "paused" ? "Продолжить" : "Пауза";
+                    text-size: 13px;
+                    clicked => {
+                        if (Printer.state-kind == "paused") {
+                            Printer.resume();
+                        } else {
+                            Printer.pause();
+                        }
+                    }
+                }
+                Btn {
+                    text: "Отмена";
+                    text-size: 13px;
+                    base: Theme.danger;
+                    clicked => {
+                        root.ask-cancel();
+                    }
+                }
+                Btn {
+                    text: "Объекты";
+                    text-size: 13px;
+                    enabled: Printer.objects.length > 0;
+                    clicked => {
+                        root.open-objects();
+                    }
+                }
+                Btn {
+                    text: "Тюнинг";
+                    text-size: 13px;
+                    clicked => {
+                        root.open-tune();
+                    }
+                }
+            }
+
+            // Finished: summary and what to do next
+            if !Printer.job-running && Printer.finish-kind != "": VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: Printer.finish-text;
+                    color: Printer.finish-kind == "complete" ? Theme.ok : Printer.finish-kind == "error" ? Theme.err : Theme.warn;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 6px;
+                    Btn {
+                        text: "Напечатать снова";
+                        text-size: 13px;
+                        base: Theme.accent;
+                        fg: Theme.on-accent;
+                        clicked => {
+                            Printer.reprint();
+                        }
+                    }
+                    Btn {
+                        text: "Убрать";
+                        text-size: 13px;
+                        clicked => {
+                            Printer.clear-job();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

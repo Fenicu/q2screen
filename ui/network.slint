@@ -1,0 +1,160 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Net, Screen } from "printer.slint";
+import { Btn, Card } from "widgets.slint";
+
+component Dot inherits VerticalLayout {
+    in property <bool> on;
+    alignment: center;
+    Rectangle {
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: root.on ? Theme.ok : Theme.muted;
+    }
+}
+
+export component NetworkPage inherits VerticalLayout {
+    // Open the password keyboard for this SSID
+    callback open-password(string);
+    callback ask-forget(string);
+
+    spacing: 6px;
+
+    if !Net.available: Card {
+        vertical-stretch: 1;
+        Text {
+            x: 12px;
+            width: parent.width - 24px;
+            height: 100%;
+            text: Net.unavailable-text;
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    if Net.available: Card {
+        height: 50px;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 6px;
+                Dot {
+                    on: Net.eth-up;
+                }
+                Text {
+                    text: "Ethernet: " + Net.eth-text;
+                    color: Theme.text;
+                    font-size: 12px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Dot {
+                    on: Net.wifi-up;
+                }
+                Text {
+                    text: "Wi-Fi: " + Net.wifi-text;
+                    color: Theme.text;
+                    font-size: 12px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if Net.available: Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                Text {
+                    text: "Сети Wi-Fi";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Btn {
+                    width: 110px;
+                    min-height: 26px;
+                    text: Net.scanning ? "Поиск…" : "Найти сети";
+                    text-size: 12px;
+                    enabled: !Net.scanning;
+                    clicked => {
+                        Net.scan();
+                    }
+                }
+            }
+            ListView {
+            // drag with a finger (touches arrive as mouse events)
+            mouse-drag-pan-enabled: true;
+                vertical-stretch: 1;
+                for w in Net.networks: Rectangle {
+                    height: 36px;
+                    border-radius: 6px;
+                    background: w.current ? Theme.card2 : touch.pressed ? Theme.card2 : transparent;
+                    touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        clicked => {
+                            Screen.activity();
+                            if (!w.current) {
+                                if (w.saved || !w.secured) {
+                                    Net.connect(w.ssid, "");
+                                } else {
+                                    root.open-password(w.ssid);
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 4px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: w.ssid;
+                                color: Theme.text;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: w.info;
+                                color: w.current ? Theme.ok : Theme.muted;
+                                font-size: 10px;
+                                overflow: elide;
+                            }
+                        }
+                        if w.saved: VerticalLayout {
+                            alignment: center;
+                            Btn {
+                                width: 72px;
+                                height: 26px;
+                                text: "Забыть";
+                                text-size: 11px;
+                                clicked => {
+                                    root.ask-forget(w.ssid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

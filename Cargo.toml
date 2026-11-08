@@ -1,0 +1,47 @@
+[package]
+name = "q2screen"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Touchscreen UI for the QIDI Q2 printer, talking to Moonraker"
+license = "MIT"
+repository = "https://git.fenicu.com/Fenicu/q2screen"
+
+[features]
+default = ["desktop"]
+# Window on a development PC (winit, any renderer).
+desktop = ["slint/default", "slint/software-renderer-path"]
+# The printer itself: DRM/KMS without libseat, software rendering (no GPU on RK3308).
+# Touch is read from evdev by q2screen itself (src/touch.rs): the panel's kernel driver
+# announces 800x480 while the display is 480x272, so libinput's scaling misplaces taps.
+device = [
+    "slint/std",
+    "slint/compat-1-18",
+    # plain linuxkms: no libseat, and no libinput (backend-linuxkms-noseat would pull it in)
+    "slint/backend-linuxkms",
+    "slint/renderer-software",
+    # vector icons (Path) with the software renderer
+    "slint/software-renderer-path",
+]
+
+[dependencies]
+slint = { version = "1.18.1", default-features = false }
+tokio = { version = "1.54", features = ["rt", "macros", "time", "sync", "net"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde_json = "1"
+anyhow = "1"
+png = "0.18"
+# Plain HTTP only (thumbnails from Moonraker on the local network)
+ureq = { version = "3.5", default-features = false }
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "1.18.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 4

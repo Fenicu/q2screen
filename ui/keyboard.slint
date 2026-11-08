@@ -1,0 +1,136 @@
+import { Theme } from "theme.slint";
+import { Kb, Screen } from "printer.slint";
+
+component Key inherits Rectangle {
+    in property <string> text;
+    in property <length> text-size: 16px;
+    in property <color> base: Theme.card2;
+    in property <color> fg: Theme.text;
+    callback clicked();
+
+    border-radius: 5px;
+    background: touch.pressed ? root.base.brighter(50%) : root.base;
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: root.fg;
+        font-size: root.text-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => {
+            Screen.activity();
+            root.clicked();
+        }
+    }
+}
+
+// Latin + digits + symbols: enough for Wi-Fi passwords.
+export component Keyboard inherits VerticalLayout {
+    // 0 lower case, 1 upper case, 2 symbols
+    in-out property <int> layer: 0;
+
+    property <[string]> row1: root.layer == 2
+        ? ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")"]
+        : ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+    property <[string]> row2: root.layer == 0 ? ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"]
+        : root.layer == 1 ? ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"]
+        : ["-", "_", "=", "+", "[", "]", "{", "}", ";", ":"];
+    property <[string]> row3: root.layer == 0 ? ["a", "s", "d", "f", "g", "h", "j", "k", "l"]
+        : root.layer == 1 ? ["A", "S", "D", "F", "G", "H", "J", "K", "L"]
+        : ["'", "\"", ",", ".", "/", "\\", "|", "?", "~"];
+    property <[string]> row4: root.layer == 0 ? ["z", "x", "c", "v", "b", "n", "m"]
+        : root.layer == 1 ? ["Z", "X", "C", "V", "B", "N", "M"]
+        : ["<", ">", "`", "€", "£", "§", "°"];
+
+    spacing: 4px;
+
+    HorizontalLayout {
+        spacing: 4px;
+        for k in root.row1: Key {
+            text: k;
+            clicked => {
+                Kb.key(k);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        for k in root.row2: Key {
+            text: k;
+            clicked => {
+                Kb.key(k);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        padding-left: 24px;
+        padding-right: 24px;
+        for k in root.row3: Key {
+            text: k;
+            clicked => {
+                Kb.key(k);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Key {
+            width: 66px;
+            text: "Aa";
+            text-size: 14px;
+            base: root.layer == 1 ? Theme.accent : Theme.card;
+            fg: root.layer == 1 ? Theme.on-accent : Theme.text;
+            clicked => {
+                root.layer = root.layer == 1 ? 0 : 1;
+            }
+        }
+        for k in root.row4: Key {
+            text: k;
+            clicked => {
+                Kb.key(k);
+            }
+        }
+        Key {
+            width: 66px;
+            text: "←";
+            base: Theme.card;
+            clicked => {
+                Kb.backspace();
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 4px;
+        Key {
+            width: 84px;
+            text: root.layer == 2 ? "abc" : "?123";
+            text-size: 14px;
+            base: Theme.card;
+            clicked => {
+                root.layer = root.layer == 2 ? 0 : 2;
+            }
+        }
+        Key {
+            text: "пробел";
+            text-size: 13px;
+            clicked => {
+                Kb.key(" ");
+            }
+        }
+        Key {
+            width: 100px;
+            text: Kb.reveal ? "Скрыть" : "Показать";
+            text-size: 13px;
+            base: Theme.card;
+            clicked => {
+                Kb.toggle-reveal();
+            }
+        }
+    }
+}

@@ -1,0 +1,172 @@
+import { Theme } from "theme.slint";
+import { Screen } from "printer.slint";
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <color> base: Theme.card2;
+    in property <color> fg: Theme.text;
+    in property <length> text-size: 14px;
+    callback clicked();
+
+    min-height: 30px;
+    min-width: 30px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? root.base.brighter(40%) : root.base;
+    opacity: root.enabled ? 1 : 0.35;
+
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        color: root.fg;
+        font-size: root.text-size;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        clicked => {
+            Screen.activity();
+            root.clicked();
+        }
+    }
+}
+
+export component TempTile inherits Rectangle {
+    in property <string> title;
+    in property <float> current;
+    in property <float> target;
+    callback clicked();
+
+    background: touch.pressed ? Theme.card2 : Theme.card;
+    border-radius: Theme.radius;
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => {
+            Screen.activity();
+            root.clicked();
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 0px;
+        Text {
+            text: root.title;
+            color: Theme.muted;
+            font-size: 12px;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: round(root.current) + "°";
+                color: Theme.text;
+                font-size: 24px;
+                font-weight: 700;
+                vertical-alignment: bottom;
+            }
+            Text {
+                text: root.target > 0 ? "/ " + round(root.target) + "°" : "выкл";
+                color: root.target > 0 ? Theme.accent : Theme.muted;
+                font-size: 13px;
+                vertical-alignment: bottom;
+            }
+        }
+    }
+}
+
+export component Bar inherits Rectangle {
+    in property <float> value;
+
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.track;
+    Rectangle {
+        x: 0;
+        y: 0;
+        height: parent.height;
+        width: parent.width * max(0, min(1, root.value));
+        border-radius: 4px;
+        background: Theme.accent;
+    }
+}
+
+export component IconBtn inherits Rectangle {
+    in property <string> icon;
+    in property <bool> active;
+    callback clicked();
+
+    width: 36px;
+    min-height: 26px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.card2.brighter(40%) : root.active ? Theme.accent.with-alpha(0.22) : Theme.card2;
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        fill: root.active ? Theme.accent.with-alpha(0.35) : transparent;
+        stroke: root.active ? Theme.accent : Theme.muted;
+        stroke-width: 1.8px;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => {
+            Screen.activity();
+            root.clicked();
+        }
+    }
+}
+
+// One option of a group: highlighted when selected.
+export component Choice inherits Btn {
+    in property <bool> selected;
+    base: root.selected ? Theme.accent : Theme.card2;
+    fg: root.selected ? Theme.on-accent : Theme.text;
+    text-size: 12px;
+    min-height: 26px;
+}
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius;
+}
+
+// Square slot for a slicer thumbnail, with a placeholder when there is none.
+export component Thumb inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-image;
+
+    background: Theme.card2;
+    border-radius: 6px;
+    clip: true;
+    if root.has-image: Image {
+        width: 100%;
+        height: 100%;
+        source: root.source;
+        image-fit: contain;
+    }
+    if !root.has-image: Text {
+        width: 100%;
+        height: 100%;
+        text: "нет\nпревью";
+        color: Theme.muted;
+        font-size: 9px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

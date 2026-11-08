@@ -1,0 +1,138 @@
+import { Theme } from "theme.slint";
+import { Printer, Screen } from "printer.slint";
+import { Btn, Card, Choice } from "widgets.slint";
+
+export component SystemPage inherits VerticalLayout {
+    // Asks the window for a confirmation: "fw" or "klipper"
+    callback ask(string);
+
+    spacing: 6px;
+
+    Card {
+        height: 44px;
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            alignment: center;
+            Text {
+                text: "Klipper: " + Printer.klippy-text;
+                color: Theme.text;
+                font-size: 12px;
+                overflow: elide;
+            }
+            Text {
+                text: (Printer.control-enabled ? "Управление" : "Только просмотр") + " · q2screen 0.2";
+                color: Printer.control-enabled ? Theme.muted : Theme.warn;
+                font-size: 11px;
+            }
+        }
+    }
+
+    Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            Text {
+                text: "Гасить экран через";
+                color: Theme.muted;
+                font-size: 12px;
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                Choice {
+                    text: "1 мин";
+                    selected: Screen.sleep-minutes == 1;
+                    clicked => {
+                        Screen.set-sleep(1);
+                    }
+                }
+                Choice {
+                    text: "5 мин";
+                    selected: Screen.sleep-minutes == 5;
+                    clicked => {
+                        Screen.set-sleep(5);
+                    }
+                }
+                Choice {
+                    text: "15 мин";
+                    selected: Screen.sleep-minutes == 15;
+                    clicked => {
+                        Screen.set-sleep(15);
+                    }
+                }
+                Choice {
+                    text: "30 мин";
+                    selected: Screen.sleep-minutes == 30;
+                    clicked => {
+                        Screen.set-sleep(30);
+                    }
+                }
+                Choice {
+                    text: "Никогда";
+                    selected: Screen.sleep-minutes == 0;
+                    clicked => {
+                        Screen.set-sleep(0);
+                    }
+                }
+            }
+            Text {
+                text: "Яркость";
+                color: Theme.muted;
+                font-size: 12px;
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                Choice {
+                    text: "25%";
+                    selected: Screen.brightness == 25;
+                    clicked => {
+                        Screen.set-brightness(25);
+                    }
+                }
+                Choice {
+                    text: "50%";
+                    selected: Screen.brightness == 50;
+                    clicked => {
+                        Screen.set-brightness(50);
+                    }
+                }
+                Choice {
+                    text: "80%";
+                    selected: Screen.brightness == 80;
+                    clicked => {
+                        Screen.set-brightness(80);
+                    }
+                }
+                Choice {
+                    text: "100%";
+                    selected: Screen.brightness == 100;
+                    clicked => {
+                        Screen.set-brightness(100);
+                    }
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 6px;
+        Btn {
+            text: "Перезапуск прошивки";
+            text-size: 12px;
+            clicked => {
+                root.ask("fw");
+            }
+        }
+        Btn {
+            text: "Перезапуск Klipper";
+            text-size: 12px;
+            clicked => {
+                root.ask("klipper");
+            }
+        }
+    }
+}

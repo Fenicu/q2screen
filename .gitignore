@@ -1,0 +1,4 @@
+/target
+/.cargo-docker
+# snapshots made while working (screenshots for the README live in docs/)
+/*.png

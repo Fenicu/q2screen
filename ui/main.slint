@@ -1,0 +1,703 @@
+import "../assets/fonts/NotoSans-Regular.ttf";
+import "../assets/fonts/NotoSans-Bold.ttf";
+import { Theme } from "theme.slint";
+import { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb } from "printer.slint";
+import { Btn, IconBtn } from "widgets.slint";
+import { StatusPage } from "status.slint";
+import { FilesPage } from "files.slint";
+import { FilamentPage } from "filament.slint";
+import { ControlPage } from "control.slint";
+import { FansPage } from "fans.slint";
+import { TunePage } from "tune.slint";
+import { NetworkPage } from "network.slint";
+import { SystemPage } from "system.slint";
+import { ObjectsPage } from "objects.slint";
+import { Keyboard } from "keyboard.slint";
+import { Icons } from "icons.slint";
+
+export { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb }
+
+component NavItem inherits Rectangle {
+    // SVG path commands on a 24×24 grid (see icons.slint)
+    in property <string> icon;
+    in property <bool> active;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.card2 : touch.pressed ? Theme.card : transparent;
+    Rectangle {
+        x: 0;
+        y: 9px;
+        width: 3px;
+        height: parent.height - 18px;
+        border-radius: 1.5px;
+        background: root.active ? Theme.accent : transparent;
+    }
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        fill: transparent;
+        stroke: root.active ? Theme.accent : Theme.muted;
+        stroke-width: 2px;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => {
+            Screen.activity();
+            root.clicked();
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    // 0 status, 1 files, 2 filament, 3 motion, 4 fans, 5 network, 6 system, 7 objects, 8 tune
+    in-out property <int> page: 0;
+    // "", cancel, estop, fw, klipper, exclude, forget
+    in-out property <string> confirm: "";
+    // object name (exclude) or SSID (forget)
+    in-out property <string> confirm-arg;
+    // readable object title for the exclude question
+    in-out property <string> confirm-label;
+    in-out property <bool> files-detail;
+    // Password keyboard is open for this SSID
+    in-out property <string> wifi-ssid;
+    // Temperature dialog: "", nozzle, bed, chamber; and the value being chosen
+    in-out property <string> temp-heater;
+    in-out property <int> temp-value;
+
+    property <string> temp-title: root.temp-heater == "nozzle" ? "Сопло" : root.temp-heater == "bed" ? "Стол" : "Камера";
+    property <float> temp-current: root.temp-heater == "nozzle" ? Printer.nozzle-temp
+        : root.temp-heater == "bed" ? Printer.bed-temp
+        : Printer.chamber-temp;
+    // QIDI Q2 limits: hotend 350 °C, bed 120 °C, chamber 65 °C (QIDI's M141 caps it there)
+    property <int> temp-max: root.temp-heater == "nozzle" ? 350 : root.temp-heater == "bed" ? 120 : 65;
+    property <[{label: string, value: int}]> temp-presets: root.temp-heater == "nozzle"
+        ? [{ label: "Выкл", value: 0 }, { label: "PLA\n220°", value: 220 }, { label: "TPU\n230°", value: 230 },
+           { label: "PETG\n240°", value: 240 }, { label: "ABS\n260°", value: 260 }, { label: "PC\n280°", value: 280 }]
+        : root.temp-heater == "bed"
+        ? [{ label: "Выкл", value: 0 }, { label: "PLA\n60°", value: 60 }, { label: "PETG\n80°", value: 80 },
+           { label: "ABS\n90°", value: 90 }, { label: "ASA\n100°", value: 100 }, { label: "PC\n110°", value: 110 }]
+        : [{ label: "Выкл", value: 0 }, { label: "40°", value: 40 }, { label: "50°", value: 50 },
+           { label: "ABS\n55°", value: 55 }, { label: "60°", value: 60 }, { label: "65°", value: 65 }];
+
+    property <color> state-color: Printer.state-kind == "printing" ? Theme.accent
+        : Printer.state-kind == "paused" ? Theme.warn
+        : Printer.state-kind == "error" || Printer.state-kind == "offline" ? Theme.err
+        : Printer.state-kind == "complete" ? Theme.ok
+        : Theme.text;
+    property <string> confirm-text: root.confirm == "cancel" ? "Отменить печать?"
+        : root.confirm == "estop" ? "Аварийная остановка? Klipper остановится, печать прервётся."
+        : root.confirm == "fw" ? "Перезапустить прошивку? Если идёт печать, она прервётся."
+        : root.confirm == "klipper" ? "Перезапустить Klipper? Если идёт печать, она прервётся."
+        : root.confirm == "exclude" ? "Исключить «" + root.confirm-label + "»? Эта деталь больше не будет печататься."
+        : root.confirm == "forget" ? "Забыть сеть «" + root.confirm-arg + "»?"
+        : root.confirm == "reprint" ? "Напечатать «" + root.confirm-label + "» снова? Стол должен быть пустым."
+        : "";
+
+    function do-confirm() {
+        if (root.confirm == "cancel") {
+            Printer.cancel();
+        } else if (root.confirm == "estop") {
+            Printer.estop();
+        } else if (root.confirm == "fw") {
+            Printer.firmware-restart();
+        } else if (root.confirm == "klipper") {
+            Printer.klipper-restart();
+        } else if (root.confirm == "exclude") {
+            Printer.exclude-object(root.confirm-arg);
+        } else if (root.confirm == "forget") {
+            Net.forget(root.confirm-arg);
+        } else if (root.confirm == "reprint") {
+            Printer.print-start(root.confirm-arg);
+        }
+        root.confirm = "";
+    }
+
+    title: "Q2 Screen";
+    width: 480px;
+    height: 272px;
+    background: Theme.bg;
+    default-font-family: "Noto Sans";
+
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 6px;
+
+        // Navigation rail
+        VerticalLayout {
+            width: 44px;
+            spacing: 3px;
+            alignment: start;
+            NavItem {
+                icon: Icons.home;
+                active: root.page == 0 || root.page == 7 || root.page == 8;
+                clicked => {
+                    root.page = 0;
+                }
+            }
+            NavItem {
+                icon: Icons.files;
+                active: root.page == 1;
+                clicked => {
+                    root.page = 1;
+                    root.files-detail = false;
+                    Printer.refresh-files();
+                }
+            }
+            NavItem {
+                icon: Icons.filament;
+                active: root.page == 2;
+                clicked => {
+                    root.page = 2;
+                }
+            }
+            NavItem {
+                icon: Icons.motion;
+                active: root.page == 3;
+                clicked => {
+                    root.page = 3;
+                }
+            }
+            NavItem {
+                icon: Icons.fan;
+                active: root.page == 4;
+                clicked => {
+                    root.page = 4;
+                }
+            }
+            NavItem {
+                icon: Icons.wifi;
+                active: root.page == 5;
+                clicked => {
+                    root.page = 5;
+                    Net.refresh();
+                }
+            }
+            NavItem {
+                icon: Icons.system;
+                active: root.page == 6;
+                clicked => {
+                    root.page = 6;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 6px;
+
+            // Header
+            HorizontalLayout {
+                height: 26px;
+                spacing: 6px;
+                Text {
+                    text: Printer.state-text;
+                    color: root.state-color;
+                    font-size: 17px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if !Printer.control-enabled: Text {
+                    text: "только просмотр";
+                    color: Theme.warn;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: Printer.clock;
+                    color: Theme.text;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        border-radius: 4.5px;
+                        background: Printer.connected ? Theme.ok : Theme.err;
+                    }
+                }
+                IconBtn {
+                    icon: Icons.bulb;
+                    active: Printer.light-on;
+                    clicked => {
+                        Printer.set-light(!Printer.light-on);
+                    }
+                }
+                Btn {
+                    width: 62px;
+                    min-height: 26px;
+                    text: "СТОП";
+                    text-size: 13px;
+                    base: Theme.danger;
+                    clicked => {
+                        root.confirm = "estop";
+                    }
+                }
+            }
+
+            // Page
+            Rectangle {
+                vertical-stretch: 1;
+                if root.page == 0: StatusPage {
+                    width: 100%;
+                    height: 100%;
+                    ask-cancel => {
+                        root.confirm = "cancel";
+                    }
+                    ask-reprint-last => {
+                        root.confirm-arg = Printer.last-path;
+                        root.confirm-label = Printer.last-title;
+                        root.confirm = "reprint";
+                    }
+                    open-last => {
+                        Printer.select-file(Printer.last-path);
+                        root.files-detail = true;
+                        root.page = 1;
+                    }
+                    open-objects => {
+                        root.page = 7;
+                    }
+                    open-tune => {
+                        root.page = 8;
+                    }
+                    edit-temp(heater) => {
+                        root.temp-value = heater == "nozzle" ? round(Printer.nozzle-target)
+                            : heater == "bed" ? round(Printer.bed-target)
+                            : round(Printer.chamber-target);
+                        root.temp-heater = heater;
+                    }
+                }
+                if root.page == 1: FilesPage {
+                    width: 100%;
+                    height: 100%;
+                    detail <=> root.files-detail;
+                }
+                if root.page == 2: FilamentPage {
+                    width: 100%;
+                    height: 100%;
+                }
+                if root.page == 3: ControlPage {
+                    width: 100%;
+                    height: 100%;
+                }
+                if root.page == 4: FansPage {
+                    width: 100%;
+                    height: 100%;
+                }
+                if root.page == 5: NetworkPage {
+                    width: 100%;
+                    height: 100%;
+                    open-password(ssid) => {
+                        Kb.clear();
+                        root.wifi-ssid = ssid;
+                    }
+                    ask-forget(ssid) => {
+                        root.confirm-arg = ssid;
+                        root.confirm = "forget";
+                    }
+                }
+                if root.page == 6: SystemPage {
+                    width: 100%;
+                    height: 100%;
+                    ask(kind) => {
+                        root.confirm = kind;
+                    }
+                }
+                if root.page == 8: TunePage {
+                    width: 100%;
+                    height: 100%;
+                    back => {
+                        root.page = 0;
+                    }
+                }
+                if root.page == 7: ObjectsPage {
+                    width: 100%;
+                    height: 100%;
+                    back => {
+                        root.page = 0;
+                    }
+                    ask-exclude(name, title) => {
+                        root.confirm-arg = name;
+                        root.confirm-label = title;
+                        root.confirm = "exclude";
+                    }
+                }
+            }
+        }
+    }
+
+    // Keep the network status fresh while its page is open
+    Timer {
+        interval: 5s;
+        running: root.page == 5 && !Screen.sleeping;
+        triggered => {
+            Net.refresh();
+        }
+    }
+
+    // Toast: below the header, so it never covers the STOP button or the print controls
+    if Printer.toast != "": Rectangle {
+        x: 56px;
+        y: 38px;
+        width: parent.width - 64px;
+        height: 30px;
+        background: #000000d8;
+        border-radius: 15px;
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: 100%;
+            text: Printer.toast;
+            color: Theme.text;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Timer {
+        interval: 3s;
+        running: Printer.toast != "";
+        triggered => {
+            Printer.toast = "";
+        }
+    }
+
+    // Filament ran out: the print is paused until new filament is loaded
+    if Printer.runout: runout := Rectangle {
+        property <int> t: Printer.resume-temp > 0 ? Printer.resume-temp : 250;
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Text {
+                text: "Закончился пластик";
+                color: Theme.warn;
+                font-size: 20px;
+                font-weight: 700;
+            }
+            Text {
+                text: "Печать на паузе. Выгрузите остаток, вставьте новый пруток в экструдер и нажмите «Загрузить». Сопло: "
+                    + round(Printer.nozzle-temp) + "° → " + runout.t + "°.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: Printer.filament-detected ? Theme.ok : Theme.err;
+                    }
+                }
+                Text {
+                    text: Printer.filament-detected ? "Датчик видит пластик — можно продолжать" : "Датчик: пластика нет";
+                    color: Printer.filament-detected ? Theme.ok : Theme.text;
+                    font-size: 13px;
+                    horizontal-stretch: 1;
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                height: 40px;
+                spacing: 6px;
+                Btn {
+                    text: "Выгрузить";
+                    clicked => {
+                        Printer.paused-gcode("MOVE_TO_TRASH\nM109 S" + runout.t + "\nM83\nG1 E10 F300\nG1 E-15 F2400\nG4 P1500\nG1 E-60 F1200\nM400");
+                        Printer.toast = "Выгрузка…";
+                    }
+                }
+                Btn {
+                    text: "Загрузить";
+                    clicked => {
+                        Printer.paused-gcode("MOVE_TO_TRASH\nM109 S" + runout.t + "\nM83\nG1 E60 F300\nG1 E30 F150\nG1 E-2 F1800\nM400");
+                        Printer.toast = "Загрузка…";
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 40px;
+                spacing: 6px;
+                Btn {
+                    text: "Отменить печать";
+                    base: Theme.danger;
+                    clicked => {
+                        root.confirm = "cancel";
+                    }
+                }
+                Btn {
+                    text: "Продолжить";
+                    enabled: Printer.filament-detected;
+                    base: Theme.accent;
+                    fg: Theme.on-accent;
+                    clicked => {
+                        Printer.resume();
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmation
+    if root.confirm != "": Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000b0;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 340px;
+            height: 146px;
+            background: Theme.card;
+            border-radius: 10px;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+                Text {
+                    text: root.confirm-text;
+                    color: Theme.text;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    height: 38px;
+                    spacing: 10px;
+                    Btn {
+                        text: "Нет";
+                        clicked => {
+                            root.confirm = "";
+                        }
+                    }
+                    Btn {
+                        text: "Да";
+                        base: Theme.danger;
+                        clicked => {
+                            root.do-confirm();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Wi-Fi password
+    if root.wifi-ssid != "": Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 5px;
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                Text {
+                    text: "Пароль для «" + root.wifi-ssid + "»";
+                    color: Theme.text;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Btn {
+                    width: 78px;
+                    text: "Отмена";
+                    text-size: 13px;
+                    clicked => {
+                        root.wifi-ssid = "";
+                        Kb.clear();
+                    }
+                }
+                Btn {
+                    width: 110px;
+                    text: "Подключить";
+                    text-size: 13px;
+                    enabled: Kb.valid;
+                    base: Theme.accent;
+                    fg: Theme.on-accent;
+                    clicked => {
+                        Net.connect(root.wifi-ssid, Kb.text);
+                        root.wifi-ssid = "";
+                        Kb.clear();
+                    }
+                }
+            }
+            Rectangle {
+                height: 30px;
+                background: Theme.card2;
+                border-radius: 6px;
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: Kb.shown == "" ? "Пароль, 8–63 символа" : Kb.shown;
+                    color: Kb.shown == "" ? Theme.muted : Theme.text;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Keyboard {
+                vertical-stretch: 1;
+            }
+        }
+    }
+
+    // Temperature
+    if root.temp-heater != "": Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+        VerticalLayout {
+            padding: 8px;
+            spacing: 8px;
+            HorizontalLayout {
+                height: 26px;
+                spacing: 6px;
+                Text {
+                    text: root.temp-title + ": сейчас " + round(root.temp-current) + "°";
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "до " + root.temp-max + "°";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                height: 70px;
+                spacing: 6px;
+                Btn {
+                    width: 70px;
+                    text: "−10";
+                    clicked => {
+                        root.temp-value = max(0, root.temp-value - 10);
+                    }
+                }
+                Btn {
+                    width: 58px;
+                    text: "−1";
+                    clicked => {
+                        root.temp-value = max(0, root.temp-value - 1);
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.temp-value > 0 ? root.temp-value + "°" : "Выкл";
+                    color: root.temp-value > 0 ? Theme.accent : Theme.muted;
+                    font-size: 40px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Btn {
+                    width: 58px;
+                    text: "+1";
+                    clicked => {
+                        root.temp-value = min(root.temp-max, root.temp-value + 1);
+                    }
+                }
+                Btn {
+                    width: 70px;
+                    text: "+10";
+                    clicked => {
+                        root.temp-value = min(root.temp-max, root.temp-value + 10);
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 46px;
+                spacing: 6px;
+                for p in root.temp-presets: Btn {
+                    text: p.label;
+                    text-size: 12px;
+                    base: p.value == root.temp-value ? Theme.accent : Theme.card2;
+                    fg: p.value == root.temp-value ? Theme.on-accent : Theme.text;
+                    clicked => {
+                        root.temp-value = p.value;
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                Btn {
+                    text: "Отмена";
+                    clicked => {
+                        root.temp-heater = "";
+                    }
+                }
+                Btn {
+                    text: "Установить";
+                    base: Theme.accent;
+                    fg: Theme.on-accent;
+                    clicked => {
+                        Printer.set-temp(root.temp-heater, root.temp-value);
+                        root.temp-heater = "";
+                    }
+                }
+            }
+        }
+    }
+
+    // Asleep: black, and the waking touch lands here instead of on a button
+    if Screen.sleeping: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: black;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => {
+                Screen.activity();
+            }
+        }
+    }
+}

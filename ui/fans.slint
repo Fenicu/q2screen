@@ -1,0 +1,140 @@
+import { Theme } from "theme.slint";
+import { Printer, Screen } from "printer.slint";
+import { Icons } from "icons.slint";
+import { Btn, Card } from "widgets.slint";
+
+// Case fan that spins faster the higher its speed (cycles through pre-turned blade frames).
+component FanIcon inherits Rectangle {
+    in property <float> speed;
+    property <bool> on: root.speed > 0.01;
+    property <int> frame: 0;
+    property <color> tint: root.on ? Theme.accent : Theme.muted;
+
+    width: 46px;
+    height: 46px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.fan-case;
+        fill: transparent;
+        stroke: root.tint.with-alpha(0.55);
+        stroke-width: 1.2px;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.fan-screws;
+        fill: root.tint.with-alpha(0.55);
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.fan-shroud;
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: 0.9px;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.fan-frames[root.frame];
+        fill: root.tint;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.fan-hub;
+        fill: root.tint;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: Icons.fan-hub-dot;
+        fill: Theme.card;
+    }
+    // ~6 frames/s at low speed up to ~30 at full; stops while the screen sleeps
+    Timer {
+        interval: (170 - 135 * min(1, root.speed)) * 1ms;
+        running: root.on && !Screen.sleeping;
+        triggered => {
+            root.frame = mod(root.frame + 1, 6);
+        }
+    }
+}
+
+component FanRow inherits Card {
+    in property <string> title;
+    in property <string> fan;
+    in property <float> speed;
+
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            FanIcon {
+                speed: root.speed;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 13px;
+                overflow: elide;
+            }
+            Text {
+                text: root.speed > 0.01 ? round(root.speed * 100) + "%" : "выключен";
+                color: root.speed > 0.01 ? Theme.accent : Theme.muted;
+                font-size: 12px;
+            }
+        }
+        for step in [0, 30, 60, 100]: VerticalLayout {
+            alignment: center;
+            Btn {
+                width: 46px;
+                height: 34px;
+                text: step == 0 ? "Выкл" : step + "%";
+                text-size: 12px;
+                base: round(root.speed * 100) == step ? Theme.accent : Theme.card2;
+                fg: round(root.speed * 100) == step ? Theme.on-accent : Theme.text;
+                clicked => {
+                    Printer.set-fan(root.fan, step / 100);
+                }
+            }
+        }
+    }
+}
+
+export component FansPage inherits VerticalLayout {
+    spacing: 6px;
+    FanRow {
+        title: "Обдув детали";
+        fan: "part";
+        speed: Printer.fan-part;
+    }
+    FanRow {
+        title: "Боковой вентилятор";
+        fan: "aux";
+        speed: Printer.fan-aux;
+    }
+    FanRow {
+        title: "Циркуляция камеры";
+        fan: "chamber";
+        speed: Printer.fan-chamber;
+    }
+}

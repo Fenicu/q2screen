@@ -1,0 +1,135 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Printer, Screen } from "printer.slint";
+import { Btn, Card } from "widgets.slint";
+
+// Exclude one object of the running print (Klipper EXCLUDE_OBJECT).
+export component ObjectsPage inherits HorizontalLayout {
+    callback back();
+    // object name, its readable title
+    callback ask-exclude(string, string);
+    in-out property <string> selected;
+
+    spacing: 6px;
+
+    // Bed map: each object's footprint, tap to select
+    Card {
+        width: 150px;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: "Стол (вид сверху)";
+                color: Theme.muted;
+                font-size: 11px;
+            }
+            bed := Rectangle {
+                height: self.width;
+                background: Theme.card2;
+                border-radius: 4px;
+                for o in Printer.objects: Rectangle {
+                    x: o.x * bed.width;
+                    y: (1 - o.y - o.h) * bed.height;
+                    width: max(5px, o.w * bed.width);
+                    height: max(5px, o.h * bed.height);
+                    border-radius: 2px;
+                    border-width: o.name == root.selected ? 2px : 1px;
+                    border-color: o.state == "excluded" ? Theme.err : o.name == root.selected ? Theme.text : Theme.muted;
+                    background: o.state == "excluded" ? transparent
+                        : o.name == root.selected ? Theme.accent
+                        : o.state == "printing" ? Theme.accent.with-alpha(0.55)
+                        : Theme.text.with-alpha(0.35);
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        clicked => {
+                            Screen.activity();
+                            root.selected = o.name;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 28px;
+                spacing: 6px;
+                Text {
+                    text: "Объекты печати";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Btn {
+                    width: 74px;
+                    min-height: 26px;
+                    text: "Назад";
+                    text-size: 12px;
+                    clicked => {
+                        root.back();
+                    }
+                }
+            }
+            ListView {
+            // drag with a finger (touches arrive as mouse events)
+            mouse-drag-pan-enabled: true;
+                vertical-stretch: 1;
+                for o in Printer.objects: Rectangle {
+                    height: 38px;
+                    border-radius: 6px;
+                    background: o.name == root.selected ? Theme.card2 : transparent;
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        clicked => {
+                            Screen.activity();
+                            root.selected = o.name;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 4px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: o.title;
+                                color: o.state == "excluded" ? Theme.muted : Theme.text;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: o.state == "excluded" ? "исключён" : o.state == "printing" ? "печатается сейчас" : "в очереди";
+                                color: o.state == "excluded" ? Theme.err : o.state == "printing" ? Theme.accent : Theme.muted;
+                                font-size: 10px;
+                            }
+                        }
+                        if o.state != "excluded": VerticalLayout {
+                            alignment: center;
+                            Btn {
+                                width: 86px;
+                                height: 28px;
+                                text: "Исключить";
+                                text-size: 12px;
+                                base: Theme.danger;
+                                clicked => {
+                                    root.ask-exclude(o.name, o.title);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

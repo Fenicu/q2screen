@@ -1,0 +1,21 @@
+[Unit]
+Description=q2screen: touchscreen UI for the QIDI Q2
+After=moonraker.service
+Wants=moonraker.service
+# Only one program may drive the display: starting either one stops the other.
+Conflicts=makerbase-client.service
+# If q2screen keeps crashing, QIDI's own screen takes over.
+StartLimitIntervalSec=300
+StartLimitBurst=4
+OnFailure=makerbase-client.service
+
+[Service]
+Type=simple
+Environment=RUST_LOG=info
+# Core 0, like QIDI's client, so Klipper keeps the other cores.
+ExecStart=/usr/bin/taskset -c 0 /home/mks/q2screen/q2screen --settings /home/mks/q2screen/settings.json
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
