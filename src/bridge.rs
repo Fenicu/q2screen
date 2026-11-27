@@ -41,6 +41,7 @@ thread_local! {
 
 pub fn init(ui: &MainWindow, display: Option<Rc<Display>>) {
     let sort = display.as_ref().map(|d| d.settings().files_sort).unwrap_or_default();
+    crate::change::init(ui, display.as_ref().and_then(|d| d.settings().loaded));
     UI.with(|s| {
         let mut s = s.borrow_mut();
         ui.global::<Printer>().set_files(ModelRc::from(s.files.clone()));
@@ -82,7 +83,7 @@ fn local_hhmm() -> String {
     format!("{:02}:{:02}", tm.tm_hour, tm.tm_min)
 }
 
-fn display() -> Option<Rc<Display>> {
+pub(crate) fn display() -> Option<Rc<Display>> {
     UI.with(|s| s.borrow().display.clone())
 }
 
@@ -121,6 +122,7 @@ pub fn wire(ui: &MainWindow, tx: Sender, net: NetSender) {
     let send = move |cmd: Command| {
         let _ = tx.send(cmd);
     };
+    crate::change::wire(ui, Rc::new(send.clone()));
 
     {
         let send = send.clone();
@@ -358,7 +360,9 @@ pub fn apply(ui: &MainWindow, update: Update) {
             if state::apply(ui, &st) {
                 activity();
             }
+            crate::change::on_state(ui, &st);
         }
+        Update::ScriptDone { tag, error } => crate::change::on_script_done(ui, &tag, error),
         Update::Files(files) => {
             UI.with(|s| s.borrow_mut().files_raw = files);
             render_files();

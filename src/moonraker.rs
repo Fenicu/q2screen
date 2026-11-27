@@ -96,6 +96,8 @@ enum Pending {
     /// Job history: when each file was last printed.
     History,
     Action(String),
+    /// A script the UI waits for (its tag).
+    Script(String),
 }
 
 struct Rpc {
@@ -195,6 +197,9 @@ async fn session(
                         log::warn!("{what:?} failed: {msg}");
                         match &what {
                             Pending::Action(desc) => on_update(Update::Toast(format!("{desc}: {}", short(msg)))),
+                            Pending::Script(tag) => {
+                                on_update(Update::ScriptDone { tag: tag.clone(), error: Some(short(msg)) })
+                            }
                             Pending::ListThumb(_) => thumb_busy = false,
                             _ => {}
                         }
@@ -281,6 +286,10 @@ async fn session(
                             }
                         }
                         Pending::Action(desc) => log::info!("done: {desc}"),
+                        Pending::Script(tag) => {
+                            log::info!("done: script {tag}");
+                            on_update(Update::ScriptDone { tag, error: None });
+                        }
                     }
                     continue;
                 }
@@ -323,6 +332,9 @@ async fn session(
                 if cmd.is_control() && !control {
                     log::info!("view-only, not sent: {}", cmd.describe());
                     on_update(Update::Toast(format!("Только просмотр: {}", cmd.describe())));
+                    if let Command::Script { tag, .. } = cmd {
+                        on_update(Update::ScriptDone { tag, error: Some("только просмотр".into()) });
+                    }
                     continue;
                 }
                 log::info!("send: {}", cmd.describe());
@@ -398,6 +410,9 @@ fn to_request(rpc: &mut Rpc, cmd: Command) -> Message {
     };
     match cmd {
         Command::Gcode(s) => gcode(rpc, s, desc),
+        Command::Script { tag, script } => {
+            rpc.request("printer.gcode.script", json!({"script": script}), Pending::Script(tag))
+        }
         Command::ZAdjust(d) => gcode(rpc, format!("SET_GCODE_OFFSET Z_ADJUST={d:+.3} MOVE=1"), desc),
         Command::ExcludeObject(name) => gcode(rpc, format!("EXCLUDE_OBJECT NAME={name}"), desc),
         Command::SetTemp { heater, value } => {

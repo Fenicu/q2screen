@@ -129,18 +129,34 @@ export component ControlPage inherits HorizontalLayout {
                 font-size: 11px;
                 overflow: elide;
             }
-            Btn {
-                text: "Нагрев PLA";
-                enabled: root.free;
-                clicked => {
-                    Printer.gcode("M104 S220\nM140 S60");
-                }
+            Text {
+                text: "Преднагрев";
+                color: Theme.muted;
+                font-size: 11px;
             }
-            Btn {
-                text: "Нагрев ABS";
-                enabled: root.free;
-                clicked => {
-                    Printer.gcode("M104 S260\nM140 S90\nM141 S55");
+            HorizontalLayout {
+                spacing: 5px;
+                Btn {
+                    text: "PLA";
+                    enabled: root.free;
+                    clicked => {
+                        Printer.gcode("M104 S220\nM140 S60");
+                    }
+                }
+                Btn {
+                    text: "ABS";
+                    enabled: root.free;
+                    clicked => {
+                        Printer.gcode("M104 S260\nM140 S90\nM141 S55");
+                    }
+                }
+                // The start temperatures of the PA prints on this printer (POEHALI H=270 B=105 C=55)
+                Btn {
+                    text: "PA";
+                    enabled: root.free;
+                    clicked => {
+                        Printer.gcode("M104 S270\nM140 S105\nM141 S55");
+                    }
                 }
             }
             Btn {

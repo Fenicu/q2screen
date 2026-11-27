@@ -1,0 +1,297 @@
+import { Theme } from "theme.slint";
+import { Printer, Change } from "printer.slint";
+import { Btn, Bar } from "widgets.slint";
+
+// One material button: name and nozzle temperature.
+export component MaterialChip inherits Btn {
+    in property <int> index;
+    in property <bool> selected;
+
+    text: Change.materials.length > root.index
+        ? Change.materials[root.index].name + "\n" + Change.materials[root.index].nozzle + "°"
+        : "";
+    text-size: 11px;
+    base: root.selected ? Theme.accent : Theme.card2;
+    fg: root.selected ? Theme.on-accent : Theme.text;
+}
+
+// One stage in the strip at the top: 0 to come, 1 now, 2 done, 3 skipped.
+component Stage inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> state;
+
+    spacing: 4px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.state == 1 ? Theme.accent : root.state == 2 ? Theme.ok : Theme.card2;
+        }
+    }
+    Text {
+        text: root.label;
+        color: root.state == 1 ? Theme.text : Theme.muted;
+        font-size: 11px;
+        vertical-alignment: center;
+    }
+}
+
+// Filament change, step by step. "setup" picks the materials here; the other steps come from
+// src/change.rs.
+export component ChangeDialog inherits Rectangle {
+    property <string> step: Change.step;
+    property <int> stage: root.step == "unloading" ? 0
+        : root.step == "remove" || root.step == "insert" ? 1
+        : root.step == "loading" ? 2
+        : root.step == "check" || root.step == "finishing" ? 3
+        : -1;
+    property <bool> heating: Change.busy && Printer.nozzle-target > 0 && Printer.nozzle-temp < Printer.nozzle-target - 3;
+
+    function stage-state(k: int) -> int {
+        if (k == 0 && Change.unload-skipped) {
+            return 3;
+        }
+        return root.stage == k ? 1 : root.stage > k ? 2 : 0;
+    }
+
+    background: Theme.bg;
+    // Nothing below reacts while the dialog is open
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 2px;
+        spacing: 6px;
+
+        HorizontalLayout {
+            height: 22px;
+            spacing: 8px;
+            Text {
+                text: "Замена пластика";
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.step == "setup" ? "" : Change.title;
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-stretch: 1;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.step != "setup": HorizontalLayout {
+            height: 14px;
+            spacing: 14px;
+            Stage {
+                label: "Выгрузка";
+                state: root.stage-state(0);
+            }
+            Stage {
+                label: "Смена прутка";
+                state: root.stage-state(1);
+            }
+            Stage {
+                label: "Загрузка";
+                state: root.stage-state(2);
+            }
+            Stage {
+                label: "Проверка";
+                state: root.stage-state(3);
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+
+        // Choosing what is in the printer and what goes in
+        if root.step == "setup": VerticalLayout {
+            spacing: 4px;
+            vertical-stretch: 1;
+            Text {
+                text: Printer.filament-detected ? "Сейчас в экструдере"
+                    : "Датчик не видит пруток: экструдер пуст, будет только загрузка";
+                color: Printer.filament-detected ? Theme.muted : Theme.warn;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            if Printer.filament-detected: HorizontalLayout {
+                height: 38px;
+                spacing: 4px;
+                for m[i] in Change.materials: MaterialChip {
+                    index: i;
+                    selected: Change.old-index == i;
+                    clicked => {
+                        Change.old-index = i;
+                    }
+                }
+            }
+            Text {
+                text: "Новый пластик";
+                color: Theme.muted;
+                font-size: 12px;
+            }
+            HorizontalLayout {
+                height: 38px;
+                spacing: 4px;
+                for m[i] in Change.materials: MaterialChip {
+                    index: i;
+                    selected: Change.new-index == i;
+                    clicked => {
+                        Change.new-index = i;
+                    }
+                }
+            }
+            Text {
+                text: Printer.filament-detected
+                    ? "Принтер нагреет сопло, отрежет пруток и вытянет его. Потом попросит вставить новый."
+                    : "Принтер нагреет сопло и загрузит пруток, как только вы его вставите.";
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+        }
+
+        // A step in progress or waiting for you
+        if root.step != "setup": VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 1;
+            Text {
+                text: Change.text;
+                color: root.step == "failed" ? Theme.err : Theme.text;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+            if root.heating: VerticalLayout {
+                spacing: 3px;
+                Text {
+                    text: "Нагрев сопла: " + round(Printer.nozzle-temp) + "° из " + round(Printer.nozzle-target) + "°";
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+                Bar {
+                    value: Printer.nozzle-temp / max(1, Printer.nozzle-target);
+                }
+            }
+            if root.step == "remove" || root.step == "insert": HorizontalLayout {
+                height: 16px;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: Printer.filament-detected ? Theme.ok : Theme.muted;
+                    }
+                }
+                Text {
+                    text: (Printer.filament-detected ? "Датчик: пруток есть" : "Датчик: прутка нет")
+                        + " · сопло " + round(Printer.nozzle-temp) + "°";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            if Change.heater-off: Text {
+                text: "Нагрев выключен после 5 минут ожидания. При загрузке сопло нагреется снова.";
+                color: Theme.warn;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            if Change.cancelling: Text {
+                text: "Отменю, как только принтер закончит этот шаг.";
+                color: Theme.warn;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+        }
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 6px;
+            if root.step == "setup": Btn {
+                text: "Отмена";
+                clicked => {
+                    Change.step = "";
+                }
+            }
+            if root.step == "setup": Btn {
+                text: "Начать";
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Change.begin(Printer.filament-detected ? Change.old-index : -1, Change.new-index);
+                }
+            }
+            if Change.busy: Btn {
+                text: Change.cancelling ? "Отменяю…" : "Отмена";
+                enabled: !Change.cancelling;
+                clicked => {
+                    Change.cancel();
+                }
+            }
+            if root.step == "remove": Btn {
+                text: "Отмена";
+                clicked => {
+                    Change.cancel();
+                }
+            }
+            if root.step == "remove": Btn {
+                text: "Пруток вынут";
+                clicked => {
+                    Change.removed();
+                }
+            }
+            if root.step == "insert": Btn {
+                text: "Оставить пустым";
+                clicked => {
+                    Change.skip-load();
+                }
+            }
+            if root.step == "insert": Btn {
+                text: "Загрузить";
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Change.load-now();
+                }
+            }
+            if root.step == "check": Btn {
+                text: "Ещё 30 мм";
+                clicked => {
+                    Change.more();
+                }
+            }
+            if root.step == "check": Btn {
+                text: "Готово";
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Change.finish();
+                }
+            }
+            if root.step == "failed": Btn {
+                text: "Закрыть";
+                clicked => {
+                    Change.cancel();
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::material::Material;
+
 /// Display size the touch coordinates are mapped onto.
 pub const SCREEN_W: f32 = 480.0;
 pub const SCREEN_H: f32 = 272.0;
@@ -112,11 +114,19 @@ pub struct Settings {
     pub brightness: u32,
     pub touch: TouchCalibration,
     pub files_sort: FileSort,
+    /// Filament in the extruder, as of the last filament change; None = empty or unknown.
+    pub loaded: Option<Material>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { sleep_minutes: 5, brightness: 80, touch: TouchCalibration::default(), files_sort: FileSort::Date }
+        Self {
+            sleep_minutes: 5,
+            brightness: 80,
+            touch: TouchCalibration::default(),
+            files_sort: FileSort::Date,
+            loaded: None,
+        }
     }
 }
 
@@ -143,6 +153,7 @@ pub fn load(path: &Path) -> Settings {
     if let Some(f) = v.get("files_sort").and_then(Value::as_str) {
         s.files_sort = FileSort::parse(f);
     }
+    s.loaded = v.get("loaded_material").and_then(Value::as_str).and_then(Material::parse);
     s
 }
 
@@ -155,6 +166,7 @@ pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
         "brightness": s.brightness,
         "touch": s.touch.to_json(),
         "files_sort": s.files_sort.as_str(),
+        "loaded_material": s.loaded.map(Material::key),
     }))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text + "\n")?;

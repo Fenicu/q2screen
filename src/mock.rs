@@ -306,6 +306,10 @@ pub fn spawn(scenario: String, on_update: OnUpdate) -> Sender {
                     on_update(Update::State(st.clone()));
                     on_update(Update::Toast("Демо: пластик загружен".into()));
                 }
+                Command::Script { tag, .. } => {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    on_update(Update::ScriptDone { tag, error: None });
+                }
                 Command::ZAdjust(d) => {
                     st.z_offset += d;
                     on_update(Update::State(st.clone()));

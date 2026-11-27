@@ -1,7 +1,7 @@
 import "../assets/fonts/NotoSans-Regular.ttf";
 import "../assets/fonts/NotoSans-Bold.ttf";
 import { Theme } from "theme.slint";
-import { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb } from "printer.slint";
+import { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem } from "printer.slint";
 import { Btn, IconBtn } from "widgets.slint";
 import { StatusPage } from "status.slint";
 import { FilesPage } from "files.slint";
@@ -13,9 +13,10 @@ import { NetworkPage } from "network.slint";
 import { SystemPage } from "system.slint";
 import { ObjectsPage } from "objects.slint";
 import { Keyboard } from "keyboard.slint";
+import { ChangeDialog } from "change.slint";
 import { Icons } from "icons.slint";
 
-export { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb }
+export { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem }
 
 component NavItem inherits Rectangle {
     // SVG path commands on a 24×24 grid (see icons.slint)
@@ -80,12 +81,14 @@ export component MainWindow inherits Window {
     property <int> temp-max: root.temp-heater == "nozzle" ? 350 : root.temp-heater == "bed" ? 120 : 65;
     property <[{label: string, value: int}]> temp-presets: root.temp-heater == "nozzle"
         ? [{ label: "Выкл", value: 0 }, { label: "PLA\n220°", value: 220 }, { label: "TPU\n230°", value: 230 },
-           { label: "PETG\n240°", value: 240 }, { label: "ABS\n260°", value: 260 }, { label: "PC\n280°", value: 280 }]
+           { label: "PETG\n240°", value: 240 }, { label: "ABS\n260°", value: 260 }, { label: "PA\n270°", value: 270 },
+           { label: "PC\n280°", value: 280 }, { label: "PA-CF\n300°", value: 300 }]
         : root.temp-heater == "bed"
         ? [{ label: "Выкл", value: 0 }, { label: "PLA\n60°", value: 60 }, { label: "PETG\n80°", value: 80 },
-           { label: "ABS\n90°", value: 90 }, { label: "ASA\n100°", value: 100 }, { label: "PC\n110°", value: 110 }]
+           { label: "ABS\n90°", value: 90 }, { label: "ASA\n100°", value: 100 }, { label: "PA\n105°", value: 105 },
+           { label: "PC\n110°", value: 110 }]
         : [{ label: "Выкл", value: 0 }, { label: "40°", value: 40 }, { label: "50°", value: 50 },
-           { label: "ABS\n55°", value: 55 }, { label: "60°", value: 60 }, { label: "65°", value: 65 }];
+           { label: "ABS/PA\n55°", value: 55 }, { label: "60°", value: 60 }, { label: "65°", value: 65 }];
 
     property <color> state-color: Printer.state-kind == "printing" ? Theme.accent
         : Printer.state-kind == "paused" ? Theme.warn
@@ -343,6 +346,14 @@ export component MainWindow inherits Window {
         triggered => {
             Net.refresh();
         }
+    }
+
+    // Filament change: below the header, so STOP stays in reach while the macros run
+    if Change.step != "": ChangeDialog {
+        x: 0;
+        y: 36px;
+        width: parent.width;
+        height: parent.height - 36px;
     }
 
     // Toast: below the header, so it never covers the STOP button or the print controls

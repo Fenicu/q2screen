@@ -30,6 +30,48 @@ export struct WifiItem {
     current: bool,
 }
 
+export struct MaterialItem {
+    name: string,
+    nozzle: int,
+}
+
+// Guided filament change. The UI picks the materials (step "setup"); after begin() Rust
+// (src/change.rs) drives the steps from the printer's answers and the filament sensor.
+export global Change {
+    // PLA, TPU, PETG, ABS/ASA, PA, PA-CF (src/material.rs)
+    in-out property <[MaterialItem]> materials;
+    // What is in the extruder, as a position in materials; -1 = empty or unknown
+    in-out property <int> loaded-index: -1;
+    // The choice in the setup step
+    in-out property <int> old-index: 3;
+    in-out property <int> new-index: 0;
+    // "" closed | setup | unloading | remove | insert | loading | check | finishing | failed
+    in-out property <string> step;
+    // "ABS/ASA → PLA"
+    in-out property <string> title;
+    // What is happening or what to do now
+    in-out property <string> text;
+    // A printer script is running
+    in-out property <bool> busy;
+    in-out property <bool> cancelling;
+    // Turned off after 5 minutes of waiting
+    in-out property <bool> heater-off;
+    // The extruder was empty: no unload step
+    in-out property <bool> unload-skipped;
+
+    // old: position in materials, or -1 when the extruder is empty
+    callback begin(int, int);
+    // "Пруток вынут" when the sensor did not notice
+    callback removed();
+    callback load-now();
+    // Purge 30 mm more
+    callback more();
+    callback finish();
+    // Leave the extruder empty
+    callback skip-load();
+    callback cancel();
+}
+
 export global Printer {
     // Link
     in-out property <bool> connected;

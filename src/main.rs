@@ -1,6 +1,8 @@
 mod bridge;
+mod change;
 mod display;
 mod link;
+mod material;
 mod mock;
 mod moonraker;
 mod net;
@@ -31,6 +33,7 @@ q2screen [options]
     --confirm KIND    cancel | estop | fw | klipper | exclude:NAME | forget:SSID | reprint:FILE
     --wifi SSID       show the password keyboard for this network
     --temp HEATER     open the temperature dialog: nozzle | bed | chamber
+    --change STEP     show the filament change: setup | unloading | remove | insert | loading | check | finishing | failed
     --toast TEXT      show a toast
     --sleep           show the screen asleep";
 
@@ -44,6 +47,7 @@ pub struct Options {
     pub page: i32,
     pub select: Option<String>,
     pub confirm: Option<String>,
+    pub change: Option<String>,
     pub wifi: Option<String>,
     pub temp: Option<String>,
     pub toast: Option<String>,
@@ -63,6 +67,7 @@ impl Options {
             page: 0,
             select: None,
             confirm: None,
+            change: None,
             wifi: None,
             temp: None,
             toast: None,
@@ -81,6 +86,7 @@ impl Options {
                 "--page" => o.page = val()?.parse()?,
                 "--select" => o.select = Some(val()?),
                 "--confirm" => o.confirm = Some(val()?),
+                "--change" => o.change = Some(val()?),
                 "--wifi" => o.wifi = Some(val()?),
                 "--temp" => o.temp = Some(val()?),
                 "--toast" => o.toast = Some(val()?),

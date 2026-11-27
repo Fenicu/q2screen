@@ -58,7 +58,12 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
         bridge::apply(&ui, u);
     }
     if let Some(s) = &opts.settings {
-        bridge::set_sort(&ui, crate::settings::load(s).files_sort);
+        let settings = crate::settings::load(s);
+        bridge::set_sort(&ui, settings.files_sort);
+        crate::change::init(&ui, settings.loaded);
+    }
+    if let Some(step) = &opts.change {
+        crate::change::preview(&ui, step);
     }
     if let Some(t) = &opts.toast {
         bridge::apply(&ui, Update::Toast(t.clone()));

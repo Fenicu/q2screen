@@ -10,6 +10,8 @@ use crate::state::PrinterState;
 pub enum Command {
     /// Arbitrary G-code. The UI only sends it when no print is running.
     Gcode(String),
+    /// G-code whose end the UI waits for: answered with [`Update::ScriptDone`] with the same tag.
+    Script { tag: String, script: String },
     /// Baby-stepping Z during a print (mm, relative).
     ZAdjust(f64),
     /// Stop printing one object of the running print (allowed during a print).
@@ -48,6 +50,7 @@ impl Command {
     pub fn describe(&self) -> String {
         match self {
             Command::Gcode(s) => s.replace('\n', "; "),
+            Command::Script { tag, .. } => format!("замена пластика ({tag})"),
             Command::ZAdjust(d) => format!("Z {d:+.2}"),
             Command::ExcludeObject(n) => format!("исключить {n}"),
             Command::SetTemp { heater, value } => format!("{} {value}°", heater_name(heater)),
@@ -188,6 +191,8 @@ pub enum Update {
     History(History),
     /// Thumbnail of the newest job in the history.
     LastThumb { path: String, thumb: Thumb },
+    /// A [`Command::Script`] ended; `error` is Klipper's message if it failed.
+    ScriptDone { tag: String, error: Option<String> },
     Toast(String),
 }
 

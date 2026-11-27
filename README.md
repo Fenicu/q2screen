@@ -19,6 +19,7 @@
 | ![](docs/screenshots/status-idle.png)<br>В простое: последняя печать из истории | ![](docs/screenshots/status-complete.png)<br>Печать завершена |
 | ![](docs/screenshots/temperature.png)<br>Выбор температуры (нажатие на плитку) | ![](docs/screenshots/files.png)<br>Файлы: миниатюры и сортировка |
 | ![](docs/screenshots/file-details.png)<br>Карточка файла | ![](docs/screenshots/filament.png)<br>Пластик и очистка сопла |
+| ![](docs/screenshots/change-setup.png)<br>Замена пластика: что было и что будет | ![](docs/screenshots/change-insert.png)<br>Замена пластика: вставьте новый пруток |
 | ![](docs/screenshots/motion.png)<br>Перемещение и преднагрев | ![](docs/screenshots/fans.png)<br>Вентиляторы |
 | ![](docs/screenshots/tune.png)<br>Скорость, поток и Z-offset во время печати | ![](docs/screenshots/objects.png)<br>Исключение объектов |
 | ![](docs/screenshots/runout.png)<br>Закончился пластик | ![](docs/screenshots/klipper-error.png)<br>Ошибка Klipper |
@@ -33,9 +34,14 @@
   Moonraker; повторная печать запускается после подтверждения.
 - **Файлы:** миниатюры из G-code. Сортировка по дате загрузки, имени или последней печати (выбор запоминается).
   Карточка файла показывает время, массу пластика, материал и высоту слоя. Список прокручивается пальцем.
-- **Пластик:** нагрев под материал, загрузка, выгрузка, выдавить и втянуть. Очистка сопла поднимает стол на
+- **Замена пластика по шагам:** выбираете, что сейчас в экструдере и что будет. Принтер нагревает сопло, отрезает
+  пруток штатным резаком и вытягивает его (макрос QIDI `M603`). Затем экран просит вытащить остаток и вставить
+  новый пруток. Когда датчик в голове его видит, загрузка и прочистка (`M604`) начинаются сами, при температуре
+  более горячего из двух пластиков. В конце «Ещё 30 мм», если цвет ещё не чистый, или «Готово»: втянуть, выключить
+  нагрев, вытереть сопло. Если экран 5 минут ждёт человека, нагрев выключается. Что заряжено, запоминается.
+- **Пластик:** PLA, TPU, PETG, ABS/ASA, PA, PA-CF; выдавить и втянуть 10 мм. Очистка сопла поднимает стол на
   уровень печати и вызывает макрос QIDI `CLEAR_NOZZLE`.
-- **Перемещение:** оси с шагом 0.1–50 мм, парковка, преднагрев PLA и ABS, остывание, отключение моторов.
+- **Перемещение:** оси с шагом 0.1–50 мм, парковка, преднагрев PLA, ABS и PA, остывание, отключение моторов.
 - **Вентиляторы:** обдув детали, боковой и циркуляция камеры. Лопасти крутятся тем быстрее, чем выше мощность.
 - **Тюнинг во время печати:** скорость (`M220`), поток (`M221`), Z-offset (`SET_GCODE_OFFSET`).
 - **Исключение объектов** (`EXCLUDE_OBJECT`) со схемой стола.
@@ -51,7 +57,8 @@
 ## Что нужно
 
 - QIDI Q2 со штатной прошивкой QIDI (Klipper + Moonraker, Debian 11, RK3308B, экран 480×272 с тачем GT911).
-  q2screen рассчитан на штатную конфигурацию принтера: макросы `CLEAR_NOZZLE` и `MOVE_TO_TRASH`, пин `caselight`,
+  q2screen рассчитан на штатную конфигурацию принтера: макросы `M603`, `M604`, `CLEAR_NOZZLE` и `MOVE_TO_TRASH`,
+  датчик `filament_switch_sensor`, пин `caselight`,
   вентиляторы `cooling_fan`, `auxiliary_cooling_fan` и `chamber_circulation_fan`, нагреватель камеры (`M141`).
 - ssh-доступ к принтеру: alias `printer` для пользователя `mks` и `printer-root` для root (по ключу).
   Скрипты берут имена из переменных `Q2_HOST` и `Q2_ROOT_HOST`, если они заданы.
@@ -128,10 +135,12 @@ ssh -t printer sudo ~/q2screen/try-on-printer.sh
   "sleep_minutes": 5,
   "brightness": 80,
   "files_sort": "date",
+  "loaded_material": "abs",
   "touch": { "min_x": 0, "max_x": 480, "min_y": 0, "max_y": 272, "swap_xy": false, "invert_x": false, "invert_y": false }
 }
 ```
 
+`loaded_material` (`pla`, `tpu`, `petg`, `abs`, `pa`, `pa-cf`) экран обновляет сам после замены пластика.
 `touch` нужен, только если тач промахивается. Это сырые значения на краях экрана после `swap_xy`.
 
 ## Параметры командной строки
@@ -148,6 +157,7 @@ ssh -t printer sudo ~/q2screen/try-on-printer.sh
   --confirm KIND    cancel | estop | fw | klipper | exclude:NAME | forget:SSID | reprint:FILE
   --wifi SSID       show the password keyboard for this network
   --temp HEATER     open the temperature dialog: nozzle | bed | chamber
+  --change STEP     show the filament change: setup | unloading | remove | insert | loading | check | finishing | failed
   --toast TEXT      show a toast
   --sleep           show the screen asleep
 ```
@@ -160,6 +170,8 @@ ssh -t printer sudo ~/q2screen/try-on-printer.sh
 | `src/moonraker.rs` | WebSocket JSON-RPC: подписка на статус, файлы, миниатюры, история, команды |
 | `src/state.rs` | статус Klipper в свойства интерфейса |
 | `src/bridge.rs` | обработчики кнопок, список файлов, клавиатура, часы |
+| `src/change.rs` | замена пластика по шагам |
+| `src/material.rs` | материалы и их температуры |
 | `src/display.rs` | подсветка, сон, сохранение настроек |
 | `src/touch.rs` | чтение тача GT911 из evdev |
 | `src/net.rs` | управляющий сокет `wpa_supplicant` и `dhcpcd` |
