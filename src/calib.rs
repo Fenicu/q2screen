@@ -223,7 +223,11 @@ pub fn on_info(ui: &MainWindow, info: &CalInfo) {
     c.set_pid_nozzle(pid(info.pid_nozzle).into());
     c.set_pid_bed(pid(info.pid_bed).into());
     let axis = |a: &str, v: &Option<(String, f64)>| v.as_ref().map(|(t, f)| format!("{a} {t} {f:.0} Гц"));
-    let shaper: Vec<String> = [axis("X", &info.shaper_x), axis("Y", &info.shaper_y)].into_iter().flatten().collect();
+    let shaper: Vec<String> = if info.shaper_x.is_some() && info.shaper_x == info.shaper_y {
+        axis("XY", &info.shaper_x).into_iter().collect()
+    } else {
+        [axis("X", &info.shaper_x), axis("Y", &info.shaper_y)].into_iter().flatten().collect()
+    };
     c.set_shaper(if shaper.is_empty() { "—".into() } else { shaper.join(" · ").into() });
     c.set_save_pending(info.save_pending);
 

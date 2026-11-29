@@ -274,6 +274,7 @@ export component StatusPage inherits VerticalLayout {
                     Text {
                         text: Printer.message != "" ? Printer.message
                             : Printer.job-active && Printer.total-layers > 0 ? "Слой " + Printer.layer + " из " + Printer.total-layers
+                                + (Printer.job-running && Printer.speed-factor != 100 ? " · скорость " + Printer.speed-factor + "%" : "")
                             : "";
                         color: Printer.message != "" ? Theme.warn : Theme.muted;
                         font-size: 11px;
@@ -282,7 +283,6 @@ export component StatusPage inherits VerticalLayout {
                     Text {
                         text: Printer.job-running ? "Прошло " + Printer.elapsed + " · осталось " + Printer.remaining
                             + (Printer.finish-at != "" ? " · конец в " + Printer.finish-at : "")
-                            + (Printer.speed-factor != 100 ? " · скорость " + Printer.speed-factor + "%" : "")
                             : "";
                         color: Theme.muted;
                         font-size: 11px;

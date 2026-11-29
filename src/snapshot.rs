@@ -102,6 +102,11 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
     }
     if opts.dry {
         crate::dryer::demo(&ui);
+        // The demo printer doesn't heat: show the chamber and bed on their way to 65°
+        let mut st = mock::state(opts.mock.as_deref().unwrap_or("idle"));
+        st.chamber = (58.0, 65.0);
+        st.bed = (64.0, 65.0);
+        bridge::apply(&ui, Update::State(st));
     }
 
     window.set_size(slint::PhysicalSize::new(W, H));

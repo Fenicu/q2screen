@@ -176,5 +176,6 @@ fn show(ui: &MainWindow) {
 pub fn demo(ui: &MainWindow) {
     let job = DryJob { material: Material::Pa, temp: 65, start: now() - 80 * 60, minutes: 10 * 60 };
     S.with(|s| s.borrow_mut().job = Some(job));
+    choose(ui, job.material.index());
     show(ui);
 }
