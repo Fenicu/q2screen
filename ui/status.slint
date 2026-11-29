@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Printer } from "printer.slint";
+import { Printer, Dryer } from "printer.slint";
 import { Btn, TempTile, Bar, Card, Thumb } from "widgets.slint";
 
 // Klipper is not ready (shutdown, error, starting) or Moonraker is unreachable.
@@ -53,6 +53,10 @@ export component StatusPage inherits VerticalLayout {
     // The last print's card on the files page
     callback open-last();
     callback open-objects();
+    // The drying page
+    callback open-dryer();
+    // Tap on the printing model's thumbnail: show it full screen
+    callback open-preview();
     callback open-tune();
     // nozzle | bed | chamber
     callback edit-temp(string);
@@ -92,8 +96,60 @@ export component StatusPage inherits VerticalLayout {
         }
     }
 
+    // Idle and drying filament
+    if Printer.connected && Printer.klippy-ready && !Printer.job-active && Dryer.active: Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            Text {
+                text: "Сушка " + Dryer.title;
+                color: Theme.accent;
+                font-size: 15px;
+                font-weight: 700;
+            }
+            Text {
+                text: Dryer.remaining + " · конец в " + Dryer.until;
+                color: Theme.text;
+                font-size: 14px;
+                overflow: elide;
+            }
+            Bar {
+                value: Dryer.progress;
+            }
+            Text {
+                text: "Камера " + round(Printer.chamber-temp) + "° → " + round(Printer.chamber-target) + "° · стол "
+                    + round(Printer.bed-temp) + "° → " + round(Printer.bed-target) + "°";
+                color: Theme.muted;
+                font-size: 12px;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                height: 34px;
+                spacing: 6px;
+                Btn {
+                    text: "Остановить";
+                    text-size: 13px;
+                    base: Theme.danger;
+                    clicked => {
+                        Dryer.stop();
+                    }
+                }
+                Btn {
+                    text: "Подробнее";
+                    text-size: 13px;
+                    clicked => {
+                        root.open-dryer();
+                    }
+                }
+            }
+        }
+    }
+
     // Idle: the last print from the job history
-    if Printer.connected && Printer.klippy-ready && !Printer.job-active && Printer.last-path != "": Card {
+    if Printer.connected && Printer.klippy-ready && !Printer.job-active && !Dryer.active && Printer.last-path != "": Card {
         vertical-stretch: 1;
         HorizontalLayout {
             padding: 8px;
@@ -171,7 +227,7 @@ export component StatusPage inherits VerticalLayout {
         }
     }
 
-    if Printer.connected && Printer.klippy-ready && (Printer.job-active || Printer.last-path == ""): Card {
+    if Printer.connected && Printer.klippy-ready && (Printer.job-active || (Printer.last-path == "" && !Dryer.active)): Card {
         vertical-stretch: 1;
         VerticalLayout {
             padding: 8px;
@@ -184,6 +240,13 @@ export component StatusPage inherits VerticalLayout {
                     width: 66px;
                     source: Printer.job-thumb;
                     has-image: Printer.job-has-thumb;
+                    TouchArea {
+                        clicked => {
+                            if (Printer.job-has-thumb) {
+                                root.open-preview();
+                            }
+                        }
+                    }
                 }
                 VerticalLayout {
                     spacing: 3px;
@@ -218,7 +281,8 @@ export component StatusPage inherits VerticalLayout {
                     }
                     Text {
                         text: Printer.job-running ? "Прошло " + Printer.elapsed + " · осталось " + Printer.remaining
-                            + " · скорость " + Printer.speed-factor + "%"
+                            + (Printer.finish-at != "" ? " · конец в " + Printer.finish-at : "")
+                            + (Printer.speed-factor != 100 ? " · скорость " + Printer.speed-factor + "%" : "")
                             : "";
                         color: Theme.muted;
                         font-size: 11px;

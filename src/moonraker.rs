@@ -11,8 +11,8 @@ use tokio::time::{Instant, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::link::{
-    Command, FileEntry, FileMeta, History, LAST_THUMB, LIST_THUMB, LastJob, OnUpdate, Printed, Receiver, Sender, Thumb,
-    Update,
+    CalInfo, Command, FileEntry, FileMeta, History, JobStat, LAST_THUMB, LIST_THUMB, LastJob, OnUpdate, Printed,
+    Receiver, Sender, Thumb, Totals, Update,
 };
 use crate::state::PrinterState;
 
@@ -96,6 +96,8 @@ enum Pending {
     /// Job history: when each file was last printed.
     History,
     Action(String),
+    Calibration,
+    Totals,
     /// A script the UI waits for (its tag).
     Script(String),
 }
@@ -259,7 +261,7 @@ async fn session(
                             }
                             let (base, on_update) = (base.clone(), on_update.clone());
                             let job = async move {
-                                if let Some(t) = fetch_thumb(&base, &file, &result, 300).await {
+                                if let Some(t) = fetch_thumb(&base, &file, &result, 600).await {
                                     on_update(Update::JobThumb { file, thumb: t });
                                 }
                             };
@@ -286,6 +288,8 @@ async fn session(
                             }
                         }
                         Pending::Action(desc) => log::info!("done: {desc}"),
+                        Pending::Calibration => on_update(Update::Calibration(parse_calibration(&result))),
+                        Pending::Totals => on_update(Update::Totals(parse_totals(&result))),
                         Pending::Script(tag) => {
                             log::info!("done: script {tag}");
                             on_update(Update::ScriptDone { tag, error: None });
@@ -321,6 +325,11 @@ async fn session(
                     "notify_filelist_changed" => {
                         tx.send(rpc.request("server.files.list", json!({"root": "gcodes"}), Pending::Files)).await?;
                     }
+                    "notify_gcode_response" => {
+                        if let Some(line) = v.pointer("/params/0").and_then(Value::as_str) {
+                            on_update(Update::GcodeResponse(line.to_string()));
+                        }
+                    }
                     "notify_history_changed" => {
                         tx.send(history_request(&mut rpc)).await?;
                     }
@@ -338,7 +347,7 @@ async fn session(
                     continue;
                 }
                 log::info!("send: {}", cmd.describe());
-                let with_history = matches!(cmd, Command::ListFiles);
+                let with_history = matches!(cmd, Command::ListFiles | Command::Stats);
                 tx.send(to_request(&mut rpc, cmd)).await?;
                 if with_history {
                     tx.send(history_request(&mut rpc)).await?;
@@ -383,6 +392,20 @@ fn parse_history(result: &Value) -> (History, Option<Value>) {
         let num = |k: &str| job.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         history.printed.entry(file.to_string()).or_insert(Printed { rank, start: num("start_time") });
         let status = job.get("status").and_then(Value::as_str).unwrap_or("");
+        let meta = job.get("metadata");
+        let meta_num = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_f64).filter(|v| *v > 0.0);
+        let grams = match (meta_num("filament_weight_total"), meta_num("filament_total")) {
+            (Some(w), Some(total)) => Some(w * (num("filament_used") / total).min(1.0)),
+            _ => None,
+        };
+        history.jobs.push(JobStat {
+            path: file.to_string(),
+            status: status.to_string(),
+            start: num("start_time"),
+            print_duration: num("print_duration"),
+            filament_mm: num("filament_used"),
+            grams,
+        });
         if history.last.is_none() && status != "in_progress" {
             history.last = Some(LastJob {
                 path: file.to_string(),
@@ -396,6 +419,71 @@ fn parse_history(result: &Value) -> (History, Option<Value>) {
         }
     }
     (history, last_meta)
+}
+
+/// `printer.objects.query` of configfile and bed_mesh → what the printer is calibrated with.
+fn parse_calibration(result: &Value) -> CalInfo {
+    let status = result.get("status");
+    let cf = status.and_then(|s| s.get("configfile"));
+    let settings = cf.and_then(|c| c.get("settings"));
+    let opt = |sec: &str, key: &str| settings.and_then(|s| s.get(sec)).and_then(|s| s.get(key));
+    let num = |sec: &str, key: &str| opt(sec, key).and_then(Value::as_f64);
+    let pid = |sec: &str| {
+        (opt(sec, "control").and_then(Value::as_str) == Some("pid"))
+            .then(|| Some([num(sec, "pid_kp")?, num(sec, "pid_ki")?, num(sec, "pid_kd")?]))
+            .flatten()
+    };
+    let shaper = |axis: &str| {
+        let t = opt("input_shaper", &format!("shaper_type_{axis}"))
+            .or_else(|| opt("input_shaper", "shaper_type"))
+            .and_then(Value::as_str)?;
+        Some((t.to_string(), num("input_shaper", &format!("shaper_freq_{axis}"))?))
+    };
+    let bm = status.and_then(|s| s.get("bed_mesh"));
+    let profiles = bm.and_then(|b| b.get("profiles")).and_then(Value::as_object);
+    let active = bm.and_then(|b| b.get("profile_name")).and_then(Value::as_str).unwrap_or("");
+    // QIDI's G29 calibrates the whole bed into "kamp"; "default" is the last print's adaptive mesh
+    let name = ["kamp", active, "default"]
+        .into_iter()
+        .find(|n| !n.is_empty() && profiles.is_some_and(|p| p.contains_key(*n)))
+        .map(str::to_string)
+        .or_else(|| profiles.and_then(|p| p.keys().next().cloned()))
+        .unwrap_or_default();
+    let mesh = profiles
+        .and_then(|p| p.get(&name))
+        .and_then(|p| p.get("points"))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| r.as_array().map(|r| r.iter().filter_map(Value::as_f64).collect::<Vec<_>>()))
+                .filter(|r| !r.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    CalInfo {
+        pid_nozzle: pid("extruder"),
+        pid_bed: pid("heater_bed"),
+        shaper_x: shaper("x"),
+        shaper_y: shaper("y"),
+        mesh_name: name,
+        mesh,
+        // Every print leaves its adaptive mesh unsaved; only PID and shaper results count here
+        save_pending: cf
+            .and_then(|c| c.get("save_config_pending_items"))
+            .and_then(Value::as_object)
+            .is_some_and(|items| items.keys().any(|k| ["extruder", "heater_bed", "input_shaper"].contains(&k.as_str()))),
+    }
+}
+
+fn parse_totals(result: &Value) -> Totals {
+    let t = result.get("job_totals");
+    let num = |k: &str| t.and_then(|t| t.get(k)).and_then(Value::as_f64).unwrap_or(0.0);
+    Totals {
+        jobs: num("total_jobs") as u64,
+        print_time: num("total_print_time"),
+        filament_mm: num("total_filament_used"),
+        longest_print: num("longest_print"),
+    }
 }
 
 fn subscribe(rpc: &mut Rpc) -> Message {
@@ -438,6 +526,12 @@ fn to_request(rpc: &mut Rpc, cmd: Command) -> Message {
         Command::KlipperRestart => rpc.request("printer.restart", json!({}), Pending::Action(desc)),
         Command::ListFiles => rpc.request("server.files.list", json!({"root": "gcodes"}), Pending::Files),
         Command::FileMeta(p) => rpc.metadata(&p.clone(), Pending::Meta(p)),
+        Command::QueryCalibration => rpc.request(
+            "printer.objects.query",
+            json!({"objects": {"configfile": ["settings", "save_config_pending_items"], "bed_mesh": ["profile_name", "profiles"]}}),
+            Pending::Calibration,
+        ),
+        Command::Stats => rpc.request("server.history.totals", json!({}), Pending::Totals),
     }
 }
 
@@ -574,5 +668,25 @@ mod tests {
         assert_eq!(h.printed["now.gcode"].rank, 0);
         assert_eq!(h.printed["a.gcode"], Printed { rank: 1, start: 1.0 });
         assert_eq!(h.printed["b.gcode"].rank, 2);
+        assert_eq!(h.jobs.len(), 4);
+    }
+
+    #[test]
+    fn calibration_from_config_and_mesh() {
+        let result = json!({"status": {
+            "configfile": {"save_config_pending_items": {"bed_mesh default": {}, "input_shaper": {}}, "settings": {
+                "extruder": {"control": "pid", "pid_kp": 33.555, "pid_ki": 4.76, "pid_kd": 59.141},
+                "heater_bed": {"control": "pid", "pid_kp": 71.2, "pid_ki": 1.2, "pid_kd": 1041.7},
+                "input_shaper": {"shaper_type_x": "2hump_ei", "shaper_freq_x": 80.0,
+                                 "shaper_type_y": "mzv", "shaper_freq_y": 52.5}}},
+            "bed_mesh": {"profile_name": "default", "profiles": {
+                "default": {"points": [[0.0, 0.1], [0.2, 0.3]]},
+                "kamp": {"points": [[-0.1, 0.0], [0.1, 0.2]]}}}}});
+        let c = parse_calibration(&result);
+        assert_eq!(c.pid_nozzle, Some([33.555, 4.76, 59.141]));
+        assert_eq!(c.shaper_y, Some(("mzv".to_string(), 52.5)));
+        assert_eq!(c.mesh_name, "kamp");
+        assert_eq!(c.mesh, vec![vec![-0.1, 0.0], vec![0.1, 0.2]]);
+        assert!(c.save_pending);
     }
 }

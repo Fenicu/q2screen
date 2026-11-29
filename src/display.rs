@@ -95,6 +95,7 @@ impl Display {
         }
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<Screen>().set_sleeping(true);
+            crate::lock::on_sleep(&ui);
         }
     }
 

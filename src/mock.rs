@@ -4,7 +4,10 @@
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::link::{Command, FileEntry, FileMeta, History, LIST_THUMB, LastJob, OnUpdate, Printed, Sender, Thumb, Update};
+use crate::link::{
+    CalInfo, Command, FileEntry, FileMeta, History, JobStat, LIST_THUMB, LastJob, OnUpdate, Printed, Sender, Thumb,
+    Totals, Update,
+};
 use crate::net::{Iface, NetCommand, NetInfo, WifiNet};
 use crate::state::{ObjectInfo, PrinterState};
 
@@ -156,7 +159,52 @@ pub fn history() -> History {
             filament_mm: 6_130.0,
             exists: true,
         }),
+        jobs: (0..40)
+            .map(|i| {
+                let (path, status) = match i % 7 {
+                    0 => ("Zero_two_diadem_ABS_3h10m.gcode", "completed"),
+                    1 => ("esp32_bmp280_case_ABS.gcode", "completed"),
+                    2 => ("headboard_pocket_shelf_ABS_x2.gcode", "cancelled"),
+                    3 => ("esp32_bmp280_case_ABS.gcode", "completed"),
+                    4 => ("Tampons Pads_ABS_11h45m.gcode", "completed"),
+                    5 => ("calibration/flow_cube_0.2.gcode", "error"),
+                    _ => ("Zero_two_diadem_ABS_3h10m.gcode", "completed"),
+                };
+                JobStat {
+                    path: path.into(),
+                    status: status.into(),
+                    start: now - i as f64 * 2.5 * 86400.0,
+                    print_duration: 4_000.0 + (i % 5) as f64 * 3_000.0,
+                    filament_mm: 6_000.0 + (i % 4) as f64 * 4_000.0,
+                    grams: Some(18.0 + (i % 4) as f64 * 12.0),
+                }
+            })
+            .collect(),
     }
+}
+
+/// Calibration as on the user's printer (its SAVE_CONFIG block).
+pub fn calibration() -> CalInfo {
+    CalInfo {
+        pid_nozzle: Some([33.555, 4.76, 59.141]),
+        pid_bed: Some([71.231, 1.218, 1041.758]),
+        shaper_x: Some(("2hump_ei".into(), 80.0)),
+        shaper_y: Some(("2hump_ei".into(), 80.0)),
+        mesh_name: "kamp".into(),
+        mesh: vec![
+            vec![-0.164, -0.111, 0.046, 0.076, 0.125, -0.011],
+            vec![0.040, 0.177, 0.256, 0.176, 0.142, 0.127],
+            vec![0.089, 0.200, 0.210, 0.134, 0.117, 0.085],
+            vec![0.081, 0.068, 0.041, 0.049, 0.058, 0.051],
+            vec![-0.020, -0.014, -0.007, 0.008, 0.025, -0.018],
+            vec![-0.145, -0.160, -0.126, -0.177, -0.144, -0.139],
+        ],
+        save_pending: false,
+    }
+}
+
+pub fn totals() -> Totals {
+    Totals { jobs: 149, print_time: 1_123_000.0, filament_mm: 1_402_000.0, longest_print: 70_436.0 }
 }
 
 /// Main-screen thumbnail of the last demo job.
@@ -212,7 +260,13 @@ pub fn net_info() -> NetInfo {
 /// Everything the demo shows at start, for snapshots.
 pub fn initial(scenario: &str, select: Option<&str>) -> Vec<Update> {
     let st = state(scenario);
-    let mut v = vec![Update::State(st.clone()), Update::Files(files()), Update::History(history())];
+    let mut v = vec![
+        Update::State(st.clone()),
+        Update::Files(files()),
+        Update::History(history()),
+        Update::Calibration(calibration()),
+        Update::Totals(totals()),
+    ];
     v.extend(list_thumbs());
     v.extend(last_thumb());
     if let Some(t) = thumb(&st.filename) {
@@ -308,7 +362,23 @@ pub fn spawn(scenario: String, on_update: OnUpdate) -> Sender {
                 }
                 Command::Script { tag, .. } => {
                     std::thread::sleep(Duration::from_millis(1500));
+                    let lines: &[&str] = match tag.as_str() {
+                        "cal:pid-nozzle" | "cal:pid-bed" => &["// PID parameters: pid_Kp=22.865 pid_Ki=1.292 pid_Kd=101.178"],
+                        "cal:shaper" => &[
+                            "// Recommended shaper_type_x = mzv, shaper_freq_x = 53.8 Hz",
+                            "// Recommended shaper_type_y = ei, shaper_freq_y = 47.2 Hz",
+                        ],
+                        _ => &[],
+                    };
+                    for l in lines {
+                        on_update(Update::GcodeResponse(l.to_string()));
+                    }
                     on_update(Update::ScriptDone { tag, error: None });
+                }
+                Command::QueryCalibration => on_update(Update::Calibration(calibration())),
+                Command::Stats => {
+                    on_update(Update::Totals(totals()));
+                    on_update(Update::History(history()));
                 }
                 Command::ZAdjust(d) => {
                     st.z_offset += d;

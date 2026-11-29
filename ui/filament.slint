@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Printer, Change } from "printer.slint";
+import { Printer, Change, Dryer } from "printer.slint";
 import { Btn, Card } from "widgets.slint";
 import { MaterialChip } from "change.slint";
 
@@ -17,6 +17,9 @@ export component FilamentPage inherits HorizontalLayout {
     // line up with the nozzle at the height a full G28 leaves (QIDI's homing_override ends with
     // G1 Z20). QIDI's PRINT_START and K3D's POEHALI both call it right after G28.
     property <string> to-wipe-height: Printer.homed-all ? "G90\nG1 Z20 F600\n" : "G28\n";
+
+    // «Сушка»: the drying page
+    callback open-dryer();
 
     function run(note: string, script: string) {
         Printer.gcode(script);
@@ -127,6 +130,15 @@ export component FilamentPage inherits HorizontalLayout {
                     clicked => {
                         Printer.gcode("M104 S0");
                     }
+                }
+            }
+            Btn {
+                vertical-stretch: 1;
+                text: Dryer.active ? "Сушка: " + Dryer.remaining : "Сушка пластика";
+                text-size: 13px;
+                base: Dryer.active ? Theme.accent.with-alpha(0.25) : Theme.card2;
+                clicked => {
+                    root.open-dryer();
                 }
             }
         }

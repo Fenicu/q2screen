@@ -39,18 +39,25 @@ pub enum Command {
     KlipperRestart,
     ListFiles,
     FileMeta(String),
+    /// Current PID, input shaper and bed mesh (answered with [`Update::Calibration`]).
+    QueryCalibration,
+    /// Moonraker's job totals (answered with [`Update::Totals`]) and the job history.
+    Stats,
 }
 
 impl Command {
     /// Commands that change the printer (blocked in view-only mode).
     pub fn is_control(&self) -> bool {
-        !matches!(self, Command::ListFiles | Command::FileMeta(_))
+        !matches!(self, Command::ListFiles | Command::FileMeta(_) | Command::QueryCalibration | Command::Stats)
     }
 
     pub fn describe(&self) -> String {
         match self {
             Command::Gcode(s) => s.replace('\n', "; "),
+            Command::Script { tag, .. } if tag.starts_with("cal:") => format!("калибровка ({})", &tag[4..]),
             Command::Script { tag, .. } => format!("замена пластика ({tag})"),
+            Command::QueryCalibration => "данные калибровки".into(),
+            Command::Stats => "статистика".into(),
             Command::ZAdjust(d) => format!("Z {d:+.2}"),
             Command::ExcludeObject(n) => format!("исключить {n}"),
             Command::SetTemp { heater, value } => format!("{} {value}°", heater_name(heater)),
@@ -128,6 +135,54 @@ pub struct Thumb {
 }
 
 impl Thumb {
+    /// Bilinear scale-up to fit `max_w`×`max_h` (keeps the aspect ratio); never shrinks.
+    /// The device renderer scales images up blockily, so big previews are prepared here.
+    pub fn grow(&self, max_w: u32, max_h: u32) -> Thumb {
+        let scale = (max_w as f32 / self.width as f32).min(max_h as f32 / self.height as f32);
+        if scale <= 1.0 || self.width == 0 || self.height == 0 {
+            return self.clone();
+        }
+        let w = (self.width as f32 * scale).round() as u32;
+        let h = (self.height as f32 * scale).round() as u32;
+        let px = |x: u32, y: u32| {
+            let i = ((y * self.width + x) * 4) as usize;
+            &self.rgba[i..i + 4]
+        };
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let fy = ((y as f32 + 0.5) / scale - 0.5).clamp(0.0, (self.height - 1) as f32);
+            let (y0, ty) = (fy.floor() as u32, fy.fract());
+            let y1 = (y0 + 1).min(self.height - 1);
+            for x in 0..w {
+                let fx = ((x as f32 + 0.5) / scale - 0.5).clamp(0.0, (self.width - 1) as f32);
+                let (x0, tx) = (fx.floor() as u32, fx.fract());
+                let x1 = (x0 + 1).min(self.width - 1);
+                let (a, b, c, d) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+                // premultiplied mixing so transparent edges don't turn dark
+                let wts = [(1.0 - tx) * (1.0 - ty), tx * (1.0 - ty), (1.0 - tx) * ty, tx * ty];
+                let mut acc = [0f32; 4];
+                for (p, wt) in [a, b, c, d].iter().zip(wts) {
+                    let al = p[3] as f32 * wt;
+                    acc[0] += p[0] as f32 * al;
+                    acc[1] += p[1] as f32 * al;
+                    acc[2] += p[2] as f32 * al;
+                    acc[3] += al;
+                }
+                if acc[3] < 0.5 {
+                    out.extend_from_slice(&[0, 0, 0, 0]);
+                } else {
+                    out.extend_from_slice(&[
+                        (acc[0] / acc[3]).round() as u8,
+                        (acc[1] / acc[3]).round() as u8,
+                        (acc[2] / acc[3]).round() as u8,
+                        acc[3].round().min(255.0) as u8,
+                    ]);
+                }
+            }
+        }
+        Thumb { width: w, height: h, rgba: out }
+    }
+
     /// Box-filter down to at most `max` pixels on the long side (alpha-weighted).
     pub fn shrink(&self, max: u32) -> Thumb {
         let long = self.width.max(self.height);
@@ -193,7 +248,51 @@ pub enum Update {
     LastThumb { path: String, thumb: Thumb },
     /// A [`Command::Script`] ended; `error` is Klipper's message if it failed.
     ScriptDone { tag: String, error: Option<String> },
+    /// A line Klipper printed to the console (`notify_gcode_response`).
+    GcodeResponse(String),
+    Calibration(CalInfo),
+    Totals(Totals),
     Toast(String),
+}
+
+/// What the printer is calibrated with now (from `configfile.settings` and `bed_mesh`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CalInfo {
+    /// Kp, Ki, Kd
+    pub pid_nozzle: Option<[f64; 3]>,
+    pub pid_bed: Option<[f64; 3]>,
+    /// Shaper type and frequency, Hz
+    pub shaper_x: Option<(String, f64)>,
+    pub shaper_y: Option<(String, f64)>,
+    /// Profile shown on the heat map (the active one, else "kamp", else any)
+    pub mesh_name: String,
+    /// Rows from the front of the bed (min Y) to the back; mm
+    pub mesh: Vec<Vec<f64>>,
+    /// Results wait for SAVE_CONFIG
+    pub save_pending: bool,
+}
+
+/// `server.history.totals`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Totals {
+    pub jobs: u64,
+    /// Seconds
+    pub print_time: f64,
+    pub filament_mm: f64,
+    pub longest_print: f64,
+}
+
+/// One job of the history, for the statistics page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JobStat {
+    pub path: String,
+    pub status: String,
+    /// Unix seconds by the printer's clock at the time
+    pub start: f64,
+    pub print_duration: f64,
+    pub filament_mm: f64,
+    /// From the slicer's weight for the whole file, scaled by how much was used
+    pub grams: Option<f64>,
 }
 
 /// Moonraker's job history, newest job first.
@@ -203,6 +302,8 @@ pub struct History {
     pub printed: std::collections::HashMap<String, Printed>,
     /// The newest job that is not running now.
     pub last: Option<LastJob>,
+    /// Every job in the answer, newest first.
+    pub jobs: Vec<JobStat>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

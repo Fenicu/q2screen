@@ -1,0 +1,170 @@
+import { Theme } from "theme.slint";
+import { Printer, Calib } from "printer.slint";
+import { Btn, Card, Choice } from "widgets.slint";
+
+// PID, bed mesh with a heat map, input shaper (src/calib.rs).
+export component CalibPage inherits HorizontalLayout {
+    // Mesh and shaper move the toolhead over the bed, saving restarts Klipper: the window asks
+    callback ask(string);
+
+    property <bool> free: !Printer.job-running && Calib.running == "" && Printer.klippy-ready;
+    property <int> rows: Calib.mesh-cols > 0 ? Calib.mesh.length / Calib.mesh-cols : 0;
+    property <length> cell-w: 168px / max(1, Calib.mesh-cols);
+    property <length> cell-h: min(19px, 114px / max(1, root.rows));
+
+    spacing: 6px;
+
+    Card {
+        width: 180px;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            Text {
+                text: Calib.mesh-name != "" ? "Сетка · " + Calib.mesh-name + " (зад сверху)" : "Сетки стола нет";
+                color: Theme.muted;
+                font-size: 10px;
+                overflow: elide;
+            }
+            Rectangle {
+                height: root.cell-h * root.rows;
+                for c[i] in Calib.mesh: Rectangle {
+                    x: mod(i, Calib.mesh-cols) * root.cell-w;
+                    y: floor(i / Calib.mesh-cols) * root.cell-h;
+                    width: root.cell-w - 1px;
+                    height: root.cell-h - 1px;
+                    background: c.color;
+                    Text {
+                        text: c.text;
+                        color: #10141a;
+                        font-size: 9px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Text {
+                text: Calib.mesh-range;
+                color: Theme.text;
+                font-size: 10px;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+            }
+            Btn {
+                height: 30px;
+                text: Calib.running == "mesh" ? "Снимаю сетку…" : "Снять сетку при " + Calib.bed-target + "°";
+                text-size: 12px;
+                enabled: root.free;
+                clicked => {
+                    root.ask("cal-mesh");
+                }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+
+            Text {
+                text: "PID сопла: " + Calib.pid-nozzle;
+                color: Theme.text;
+                font-size: 11px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                for t in [220, 260, 300]: Choice {
+                    text: t + "°";
+                    selected: Calib.nozzle-target == t;
+                    clicked => {
+                        Calib.nozzle-target = t;
+                    }
+                }
+                Btn {
+                    width: 70px;
+                    text: Calib.running == "pid-nozzle" ? "Идёт…" : "Запуск";
+                    text-size: 12px;
+                    enabled: root.free;
+                    clicked => {
+                        Calib.start("pid-nozzle");
+                    }
+                }
+            }
+
+            Text {
+                text: "PID стола: " + Calib.pid-bed;
+                color: Theme.text;
+                font-size: 11px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                for t in [60, 90, 105]: Choice {
+                    text: t + "°";
+                    selected: Calib.bed-target == t;
+                    clicked => {
+                        Calib.bed-target = t;
+                    }
+                }
+                Btn {
+                    width: 70px;
+                    text: Calib.running == "pid-bed" ? "Идёт…" : "Запуск";
+                    text-size: 12px;
+                    enabled: root.free;
+                    clicked => {
+                        Calib.start("pid-bed");
+                    }
+                }
+            }
+
+            Text {
+                text: "Шейпер: " + Calib.shaper;
+                color: Theme.text;
+                font-size: 11px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                height: 28px;
+                spacing: 4px;
+                alignment: end;
+                Btn {
+                    width: 70px;
+                    text: Calib.running == "shaper" ? "Идёт…" : "Запуск";
+                    text-size: 12px;
+                    enabled: root.free;
+                    clicked => {
+                        root.ask("cal-shaper");
+                    }
+                }
+            }
+
+            Text {
+                vertical-stretch: 1;
+                text: Calib.status != "" ? Calib.status
+                    : Printer.job-running ? "Во время печати калибровки недоступны"
+                    : "Калибровка идёт несколько минут; принтер в это время занят.";
+                color: Calib.status-error ? Theme.err : Calib.running != "" ? Theme.accent : Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            if Calib.save-pending && Calib.running == "": Btn {
+                height: 30px;
+                text: "Сохранить и перезапустить Klipper";
+                text-size: 12px;
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                enabled: !Printer.job-running;
+                clicked => {
+                    root.ask("cal-save");
+                }
+            }
+        }
+    }
+}

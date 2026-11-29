@@ -251,6 +251,29 @@ fn klippy_message(msg: &str) -> String {
     t
 }
 
+fn local_tm(t: libc::time_t) -> Option<libc::tm> {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some(tm)
+}
+
+const MONTHS: [&str; 12] = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+/// Local wall time `secs` from now: "21:40", "завтра в 03:10", "2 дек в 03:10".
+pub fn clock_after(secs: f64) -> String {
+    let now = unsafe { libc::time(std::ptr::null_mut()) };
+    let then = now + secs.max(0.0).round() as libc::time_t;
+    let (Some(a), Some(b)) = (local_tm(now), local_tm(then)) else { return String::new() };
+    let hm = format!("{:02}:{:02}", b.tm_hour, b.tm_min);
+    // Days between the two local dates (noon of each, so DST shifts don't matter)
+    let noon = |t: libc::time_t, tm: &libc::tm| t - (tm.tm_hour as libc::time_t - 12) * 3600 - tm.tm_min as libc::time_t * 60;
+    let days = ((noon(then, &b) - noon(now, &a)) as f64 / 86400.0).round() as i64;
+    match days {
+        0 => hm,
+        1 => format!("завтра в {hm}"),
+        _ => format!("{} {} в {hm}", b.tm_mday, MONTHS[b.tm_mon.clamp(0, 11) as usize]),
+    }
+}
+
 pub fn format_duration(secs: f64) -> String {
     let total = secs.max(0.0).round() as u64;
     let (h, m) = (total / 3600, (total % 3600) / 60);
@@ -287,9 +310,12 @@ pub fn apply(ui: &MainWindow, st: &PrinterState) -> bool {
     p.set_layer(st.layer);
     p.set_total_layers(if active { st.total_layers } else { 0 });
     p.set_elapsed(if active { format_duration(st.print_duration).into() } else { "—".into() });
-    p.set_remaining(match st.remaining_secs() {
-        Some(r) if st.job_running() => format_duration(r).into(),
-        _ => "—".into(),
+    let remaining = st.remaining_secs().filter(|_| st.job_running());
+    p.set_remaining(remaining.map_or("—".into(), |r| format_duration(r).into()));
+    // While paused the end keeps moving, so it is shown only while printing
+    p.set_finish_at(match remaining {
+        Some(r) if st.print_state == "printing" => clock_after(r).into(),
+        _ => "".into(),
     });
     p.set_message(if st.ready() { st.message.clone().into() } else { "".into() });
     p.set_klippy_ready(st.ready());

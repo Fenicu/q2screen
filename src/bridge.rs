@@ -41,7 +41,10 @@ thread_local! {
 
 pub fn init(ui: &MainWindow, display: Option<Rc<Display>>) {
     let sort = display.as_ref().map(|d| d.settings().files_sort).unwrap_or_default();
-    crate::change::init(ui, display.as_ref().and_then(|d| d.settings().loaded));
+    let settings = display.as_ref().map(|d| d.settings()).unwrap_or_default();
+    crate::change::init(ui, settings.loaded);
+    crate::dryer::init(ui, settings.dry);
+    crate::lock::init(ui, settings.pin);
     UI.with(|s| {
         let mut s = s.borrow_mut();
         ui.global::<Printer>().set_files(ModelRc::from(s.files.clone()));
@@ -123,6 +126,10 @@ pub fn wire(ui: &MainWindow, tx: Sender, net: NetSender) {
         let _ = tx.send(cmd);
     };
     crate::change::wire(ui, Rc::new(send.clone()));
+    crate::dryer::wire(ui, Rc::new(send.clone()));
+    crate::calib::wire(ui, Rc::new(send.clone()));
+    crate::stats::wire(ui, Rc::new(send.clone()));
+    crate::lock::wire(ui);
 
     {
         let send = send.clone();
@@ -361,13 +368,20 @@ pub fn apply(ui: &MainWindow, update: Update) {
                 activity();
             }
             crate::change::on_state(ui, &st);
+            crate::dryer::on_state(ui, &st);
+            crate::calib::on_state(ui, &st);
         }
+        Update::ScriptDone { tag, error } if tag.starts_with("cal:") => crate::calib::on_script_done(ui, &tag, error),
         Update::ScriptDone { tag, error } => crate::change::on_script_done(ui, &tag, error),
+        Update::GcodeResponse(line) => crate::calib::on_response(&line),
+        Update::Calibration(info) => crate::calib::on_info(ui, &info),
+        Update::Totals(t) => crate::stats::on_totals(ui, t),
         Update::Files(files) => {
             UI.with(|s| s.borrow_mut().files_raw = files);
             render_files();
         }
-        Update::History(History { printed, last }) => {
+        Update::History(History { printed, last, jobs }) => {
+            crate::stats::on_history(ui, &jobs);
             UI.with(|s| s.borrow_mut().printed = printed);
             render_files();
             show_last(ui, last);
@@ -413,6 +427,8 @@ pub fn apply(ui: &MainWindow, update: Update) {
         Update::JobThumb { file, thumb } => {
             if p.get_filename() == file.as_str() {
                 p.set_job_thumb(to_image(&thumb));
+                // full-screen preview area: 464×232
+                p.set_job_preview(to_image(&thumb.grow(464, 232)));
                 p.set_job_has_thumb(true);
             }
         }

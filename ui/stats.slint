@@ -1,0 +1,53 @@
+import { Theme } from "theme.slint";
+import { Stats } from "printer.slint";
+import { Card } from "widgets.slint";
+
+// Statistics from Moonraker's job totals and history (src/stats.rs).
+export component StatsPage inherits VerticalLayout {
+    spacing: 6px;
+    for row in [0, 1]: HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 6px;
+        for col in [0, 1, 2]: Card {
+            property <int> i: row * 3 + col;
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: Stats.tiles.length > i ? Stats.tiles[i].label : "";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+                Text {
+                    text: Stats.tiles.length > i ? Stats.tiles[i].value : "…";
+                    color: Theme.text;
+                    font-size: 22px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: Stats.tiles.length > i ? Stats.tiles[i].note : "";
+                    color: Theme.muted;
+                    font-size: 10px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    if Stats.top != "": Card {
+        height: 30px;
+        Text {
+            x: 8px;
+            width: parent.width - 16px;
+            height: parent.height;
+            text: Stats.top;
+            color: Theme.text;
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

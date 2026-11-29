@@ -102,10 +102,14 @@ export global Printer {
     in-out property <int> total-layers;
     in-out property <string> elapsed: "—";
     in-out property <string> remaining: "—";
+    // Wall-clock end of the print: "21:40", "завтра в 03:10"; "" when unknown
+    in-out property <string> finish-at;
     in-out property <string> message;
     in-out property <string> z-offset-text: "0.000";
     in-out property <image> job-thumb;
     in-out property <bool> job-has-thumb;
+    // The same thumbnail smoothly scaled to fill the full-screen preview
+    in-out property <image> job-preview;
     in-out property <[PrintObject]> objects;
 
     // Light and fans (speed 0..1)
@@ -233,4 +237,95 @@ export global Kb {
     callback backspace();
     callback toggle-reveal();
     callback clear();
+}
+
+// Filament drying with the chamber heater (src/dryer.rs). The bed heats to the same
+// temperature so a spool standing on it is never hotter than the air around it.
+export struct DryPreset {
+    name: string,
+    temp: int,
+    hours: int,
+}
+
+export global Dryer {
+    // PLA … PA-CF, in the order of Change.materials
+    in-out property <[DryPreset]> presets;
+    in-out property <bool> active;
+    // The choice on the page: material (position in Change.materials), °C, hours
+    in-out property <int> material: 3;
+    in-out property <int> temp: 65;
+    in-out property <int> hours: 4;
+    // While drying: "PA · 65°", "осталось 7 ч 12 мин", "до 05:40", 0..1
+    in-out property <string> title;
+    in-out property <string> remaining;
+    in-out property <string> until;
+    in-out property <float> progress;
+
+    // Pick a material: sets its temperature and time
+    callback choose(int);
+    callback start();
+    callback stop();
+}
+
+export struct MeshCell {
+    text: string,
+    color: color,
+}
+
+// Calibrations (src/calib.rs): PID of the nozzle and bed, bed mesh, input shaper.
+export global Calib {
+    in-out property <string> pid-nozzle: "—";
+    in-out property <string> pid-bed: "—";
+    in-out property <string> shaper: "—";
+    in-out property <string> mesh-name;
+    // Row by row from the back of the bed (top of the screen) to the front
+    in-out property <[MeshCell]> mesh;
+    in-out property <int> mesh-cols: 1;
+    in-out property <string> mesh-range;
+    // Results wait for SAVE_CONFIG
+    in-out property <bool> save-pending;
+    // "" | pid-nozzle | pid-bed | mesh | shaper
+    in-out property <string> running;
+    // What is going on now, or the result of the last run
+    in-out property <string> status;
+    in-out property <bool> status-error;
+    in-out property <int> nozzle-target: 260;
+    in-out property <int> bed-target: 90;
+
+    callback refresh();
+    callback start(string);
+    callback save();
+}
+
+// Statistics page (src/stats.rs)
+export struct StatTile {
+    label: string,
+    value: string,
+    note: string,
+}
+
+export global Stats {
+    in-out property <[StatTile]> tiles;
+    in-out property <string> top;
+    callback refresh();
+}
+
+// Screen lock (src/lock.rs)
+export global Lock {
+    // A PIN is set
+    in-out property <bool> enabled;
+    in-out property <bool> locked;
+    // "" | unlock | new | repeat | disable
+    in-out property <string> mode;
+    // Digits typed so far (shown as dots)
+    in-out property <int> entered;
+    in-out property <string> error;
+
+    callback digit(int);
+    callback back();
+    callback lock-now();
+    // Set a PIN / remove it (asks for the current one) / close the PIN dialog
+    callback setup();
+    callback disable();
+    callback cancel();
 }

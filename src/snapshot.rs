@@ -95,6 +95,14 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
         ui.set_temp_heater(h.into());
     }
     ui.global::<Screen>().set_sleeping(opts.sleep);
+    ui.set_preview(opts.preview);
+    if opts.lock {
+        crate::lock::init(&ui, Some([1, 2, 3, 4]));
+        ui.global::<crate::Lock>().set_entered(2);
+    }
+    if opts.dry {
+        crate::dryer::demo(&ui);
+    }
 
     window.set_size(slint::PhysicalSize::new(W, H));
     ui.show()?;

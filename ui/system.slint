@@ -1,29 +1,41 @@
 import { Theme } from "theme.slint";
-import { Printer, Screen } from "printer.slint";
+import { Printer, Screen, Lock } from "printer.slint";
 import { Btn, Card, Choice } from "widgets.slint";
 
 export component SystemPage inherits VerticalLayout {
     // Asks the window for a confirmation: "fw" or "klipper"
     callback ask(string);
+    // 10 calibration, 11 statistics
+    callback open(int);
 
     spacing: 6px;
 
-    Card {
-        height: 44px;
-        VerticalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            alignment: center;
-            Text {
-                text: "Klipper: " + Printer.klippy-text;
-                color: Theme.text;
-                font-size: 12px;
-                overflow: elide;
+    HorizontalLayout {
+        height: 36px;
+        spacing: 6px;
+        Btn {
+            text: "Калибровка";
+            text-size: 13px;
+            clicked => {
+                root.open(10);
             }
-            Text {
-                text: (Printer.control-enabled ? "Управление" : "Только просмотр") + " · q2screen 0.2";
-                color: Printer.control-enabled ? Theme.muted : Theme.warn;
-                font-size: 11px;
+        }
+        Btn {
+            text: "Статистика";
+            text-size: 13px;
+            clicked => {
+                root.open(11);
+            }
+        }
+        Btn {
+            text: Lock.enabled ? "Убрать PIN" : "Задать PIN";
+            text-size: 13px;
+            clicked => {
+                if (Lock.enabled) {
+                    Lock.disable();
+                } else {
+                    Lock.setup();
+                }
             }
         }
     }
@@ -115,6 +127,14 @@ export component SystemPage inherits VerticalLayout {
                 }
             }
         }
+    }
+
+    Text {
+        text: "Klipper: " + Printer.klippy-text + " · " + (Printer.control-enabled ? "управление" : "только просмотр")
+            + " · q2screen 0.3";
+        color: Printer.control-enabled ? Theme.muted : Theme.warn;
+        font-size: 11px;
+        overflow: elide;
     }
 
     HorizontalLayout {

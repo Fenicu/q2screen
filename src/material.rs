@@ -53,6 +53,19 @@ impl Material {
         }
     }
 
+    /// Drying in the chamber: °C and hours. The Q2's chamber heater stops at 65 °C, so the
+    /// hot-drying materials (PA, PA-CF) get more time instead of more heat.
+    pub fn drying(self) -> (i32, i32) {
+        match self {
+            Material::Pla => (45, 6),
+            Material::Tpu => (50, 6),
+            Material::Petg => (60, 6),
+            Material::Abs => (65, 4),
+            Material::Pa => (65, 10),
+            Material::PaCf => (65, 10),
+        }
+    }
+
     pub fn parse(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.key() == key)
     }

@@ -1,0 +1,179 @@
+import { Theme } from "theme.slint";
+import { Printer, Dryer } from "printer.slint";
+import { Btn, Card, Choice, Bar } from "widgets.slint";
+
+// Filament drying in the chamber (src/dryer.rs). The spool stands on the bed; chamber and bed
+// heat to the same temperature (the Q2's chamber heater stops at 65 °C).
+export component DryerPage inherits HorizontalLayout {
+    property <bool> free: !Printer.job-running;
+
+    spacing: 6px;
+
+    Card {
+        horizontal-stretch: 3;
+        VerticalLayout {
+            padding: 6px;
+            spacing: 5px;
+            Text {
+                text: "Материал";
+                color: Theme.muted;
+                font-size: 12px;
+            }
+            for row in [0, 1, 2]: HorizontalLayout {
+                height: 32px;
+                spacing: 5px;
+                for col in [0, 1]: Choice {
+                    property <int> i: row * 2 + col;
+                    text: Dryer.presets.length > self.i
+                        ? Dryer.presets[self.i].name + " · " + Dryer.presets[self.i].temp + "° · " + Dryer.presets[self.i].hours + " ч"
+                        : "";
+                    selected: Dryer.material == self.i;
+                    enabled: !Dryer.active;
+                    clicked => {
+                        Dryer.choose(self.i);
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 5px;
+                Text {
+                    width: 86px;
+                    text: "Температура";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Btn {
+                    text: "−5";
+                    enabled: !Dryer.active && Dryer.temp > 35;
+                    clicked => {
+                        Dryer.temp = max(35, Dryer.temp - 5);
+                    }
+                }
+                Text {
+                    width: 54px;
+                    text: Dryer.temp + "°";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Btn {
+                    text: "+5";
+                    enabled: !Dryer.active && Dryer.temp < 65;
+                    clicked => {
+                        Dryer.temp = min(65, Dryer.temp + 5);
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 5px;
+                Text {
+                    width: 86px;
+                    text: "Время";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Btn {
+                    text: "−1 ч";
+                    enabled: !Dryer.active && Dryer.hours > 1;
+                    clicked => {
+                        Dryer.hours = max(1, Dryer.hours - 1);
+                    }
+                }
+                Text {
+                    width: 54px;
+                    text: Dryer.hours + " ч";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Btn {
+                    text: "+1 ч";
+                    enabled: !Dryer.active && Dryer.hours < 11;
+                    clicked => {
+                        Dryer.hours = min(11, Dryer.hours + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    Card {
+        horizontal-stretch: 2;
+        VerticalLayout {
+            padding: 8px;
+            spacing: 5px;
+            if !Dryer.active: Text {
+                text: "Поставьте катушку на стол и закройте крышку. Стол греется до той же температуры, что и камера.";
+                color: Theme.text;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            if Dryer.active: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Text {
+                    text: "Сушка " + Dryer.title;
+                    color: Theme.accent;
+                    font-size: 14px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: Dryer.remaining;
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "конец в " + Dryer.until;
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+                Bar {
+                    value: Dryer.progress;
+                }
+            }
+            Text {
+                text: "Камера " + round(Printer.chamber-temp) + "°" + (Printer.chamber-target > 0 ? " → " + round(Printer.chamber-target) + "°" : "")
+                    + "\nСтол " + round(Printer.bed-temp) + "°" + (Printer.bed-target > 0 ? " → " + round(Printer.bed-target) + "°" : "");
+                color: Theme.muted;
+                font-size: 11px;
+            }
+            if !root.free: Text {
+                text: "Во время печати недоступно";
+                color: Theme.warn;
+                font-size: 11px;
+            }
+            if !Dryer.active: Btn {
+                height: 40px;
+                text: "Сушить";
+                text-size: 15px;
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                enabled: root.free;
+                clicked => {
+                    Dryer.start();
+                }
+            }
+            if Dryer.active: Btn {
+                height: 40px;
+                text: "Остановить";
+                text-size: 15px;
+                base: Theme.danger;
+                clicked => {
+                    Dryer.stop();
+                }
+            }
+        }
+    }
+}

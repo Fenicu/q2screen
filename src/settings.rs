@@ -116,6 +116,48 @@ pub struct Settings {
     pub files_sort: FileSort,
     /// Filament in the extruder, as of the last filament change; None = empty or unknown.
     pub loaded: Option<Material>,
+    /// Screen lock PIN (4 digits); None = no lock.
+    pub pin: Option<[u8; 4]>,
+    /// Filament drying in progress (kept so a restart of q2screen picks it up).
+    pub dry: Option<DryJob>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DryJob {
+    pub material: Material,
+    /// Chamber and bed, °C
+    pub temp: u32,
+    /// Unix seconds
+    pub start: i64,
+    pub minutes: u32,
+}
+
+impl DryJob {
+    pub fn end(&self) -> i64 {
+        self.start + self.minutes as i64 * 60
+    }
+
+    fn to_json(self) -> Value {
+        json!({"material": self.material.key(), "temp": self.temp, "start": self.start, "minutes": self.minutes})
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            material: Material::parse(v.get("material")?.as_str()?)?,
+            temp: (v.get("temp")?.as_u64()? as u32).min(65),
+            start: v.get("start")?.as_i64()?,
+            minutes: v.get("minutes")?.as_u64()? as u32,
+        })
+    }
+}
+
+pub fn pin_to_string(pin: [u8; 4]) -> String {
+    pin.iter().map(|d| char::from(b'0' + d % 10)).collect()
+}
+
+pub fn pin_parse(s: &str) -> Option<[u8; 4]> {
+    let d: Vec<u8> = s.bytes().map(|b| b.wrapping_sub(b'0')).collect();
+    (d.len() == 4 && d.iter().all(|x| *x < 10)).then(|| [d[0], d[1], d[2], d[3]])
 }
 
 impl Default for Settings {
@@ -126,6 +168,8 @@ impl Default for Settings {
             touch: TouchCalibration::default(),
             files_sort: FileSort::Date,
             loaded: None,
+            pin: None,
+            dry: None,
         }
     }
 }
@@ -154,6 +198,8 @@ pub fn load(path: &Path) -> Settings {
         s.files_sort = FileSort::parse(f);
     }
     s.loaded = v.get("loaded_material").and_then(Value::as_str).and_then(Material::parse);
+    s.pin = v.get("lock_pin").and_then(Value::as_str).and_then(pin_parse);
+    s.dry = v.get("drying").and_then(DryJob::from_json);
     s
 }
 
@@ -167,6 +213,8 @@ pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
         "touch": s.touch.to_json(),
         "files_sort": s.files_sort.as_str(),
         "loaded_material": s.loaded.map(Material::key),
+        "lock_pin": s.pin.map(pin_to_string),
+        "drying": s.dry.map(DryJob::to_json),
     }))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text + "\n")?;

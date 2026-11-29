@@ -6,6 +6,8 @@ import { Btn, Card, Choice, Thumb } from "widgets.slint";
 export component FilesPage inherits Rectangle {
     // The selected file's card is open over the list
     in-out property <bool> detail;
+    // A print was started from the file card
+    callback started();
 
     Card {
         width: 100%;
@@ -164,6 +166,7 @@ export component FilesPage inherits Rectangle {
                     clicked => {
                         Printer.print-start(Printer.sel-path);
                         root.detail = false;
+                        root.started();
                     }
                 }
             }

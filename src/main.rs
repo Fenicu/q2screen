@@ -1,7 +1,10 @@
 mod bridge;
+mod calib;
 mod change;
 mod display;
+mod dryer;
 mod link;
+mod lock;
 mod material;
 mod mock;
 mod moonraker;
@@ -9,6 +12,7 @@ mod net;
 mod settings;
 mod snapshot;
 mod state;
+mod stats;
 mod touch;
 
 use std::path::PathBuf;
@@ -35,7 +39,10 @@ q2screen [options]
     --temp HEATER     open the temperature dialog: nozzle | bed | chamber
     --change STEP     show the filament change: setup | unloading | remove | insert | loading | check | finishing | failed
     --toast TEXT      show a toast
-    --sleep           show the screen asleep";
+    --sleep           show the screen asleep
+    --preview         show the printing model full screen
+    --lock            show the lock screen (PIN 1234)
+    --dry             show a filament drying in progress";
 
 pub struct Options {
     pub url: String,
@@ -52,6 +59,9 @@ pub struct Options {
     pub temp: Option<String>,
     pub toast: Option<String>,
     pub sleep: bool,
+    pub preview: bool,
+    pub lock: bool,
+    pub dry: bool,
 }
 
 impl Options {
@@ -72,6 +82,9 @@ impl Options {
             temp: None,
             toast: None,
             sleep: false,
+            preview: false,
+            lock: false,
+            dry: false,
         };
         let mut it = args.into_iter();
         while let Some(a) = it.next() {
@@ -91,6 +104,9 @@ impl Options {
                 "--temp" => o.temp = Some(val()?),
                 "--toast" => o.toast = Some(val()?),
                 "--sleep" => o.sleep = true,
+                "--preview" => o.preview = true,
+                "--lock" => o.lock = true,
+                "--dry" => o.dry = true,
                 "-h" | "--help" => {
                     println!("{USAGE}");
                     std::process::exit(0);
