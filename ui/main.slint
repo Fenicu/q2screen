@@ -1,7 +1,8 @@
 import "../assets/fonts/NotoSans-Regular.ttf";
 import "../assets/fonts/NotoSans-Bold.ttf";
 import { Theme } from "theme.slint";
-import { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock } from "printer.slint";
+import { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout } from "printer.slint";
+import { StepList } from "steps.slint";
 import { Btn, IconBtn } from "widgets.slint";
 import { StatusPage } from "status.slint";
 import { FilesPage } from "files.slint";
@@ -19,7 +20,7 @@ import { CalibPage } from "calib.slint";
 import { StatsPage } from "stats.slint";
 import { Icons } from "icons.slint";
 
-export { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock }
+export { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout }
 
 component NavItem inherits Rectangle {
     // SVG path commands on a 24×24 grid (see icons.slint)
@@ -215,14 +216,25 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 height: 26px;
                 spacing: 6px;
-                Text {
-                    text: Printer.state-text;
-                    color: root.state-color;
-                    font-size: 17px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                    overflow: elide;
+                // A command from the screen is running: say what; a tap opens the job's steps
+                Rectangle {
                     horizontal-stretch: 1;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: Printer.busy != "" ? Printer.busy : Printer.state-text;
+                        color: Printer.busy != "" ? Theme.accent : root.state-color;
+                        font-size: Printer.busy != "" ? 14px : 17px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if Task.active: TouchArea {
+                        clicked => {
+                            Screen.activity();
+                            Task.shown = true;
+                        }
+                    }
                 }
                 if !Printer.control-enabled: Text {
                     text: "только просмотр";
@@ -442,9 +454,9 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Filament ran out: the print is paused until new filament is loaded
-    if Printer.runout: runout := Rectangle {
-        property <int> t: Printer.resume-temp > 0 ? Printer.resume-temp : 250;
+    // Filament ran out (src/runout.rs): guided unload, insert, load and resume; it stays until
+    // the print goes on or is cancelled, also once the sensor sees the new strand
+    if Runout.active: Rectangle {
         width: 100%;
         height: 100%;
         background: Theme.bg;
@@ -454,61 +466,36 @@ export component MainWindow inherits Window {
         }
         VerticalLayout {
             padding: 10px;
-            spacing: 8px;
-            Text {
-                text: "Закончился пластик";
-                color: Theme.warn;
-                font-size: 20px;
-                font-weight: 700;
-            }
-            Text {
-                text: "Печать на паузе. Выгрузите остаток, вставьте новый пруток в экструдер и нажмите «Загрузить». Сопло: "
-                    + round(Printer.nozzle-temp) + "° → " + runout.t + "°.";
-                color: Theme.muted;
-                font-size: 13px;
-                wrap: word-wrap;
-            }
+            spacing: 6px;
             HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 10px;
-                        height: 10px;
-                        border-radius: 5px;
-                        background: Printer.filament-detected ? Theme.ok : Theme.err;
-                    }
-                }
                 Text {
-                    text: Printer.filament-detected ? "Датчик видит пластик — можно продолжать" : "Датчик: пластика нет";
-                    color: Printer.filament-detected ? Theme.ok : Theme.text;
-                    font-size: 13px;
+                    text: "Закончился пластик";
+                    color: Theme.warn;
+                    font-size: 18px;
+                    font-weight: 700;
                     horizontal-stretch: 1;
                 }
+                Text {
+                    text: Runout.info;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            StepList {
+                steps: Runout.steps;
+            }
+            Text {
+                text: Runout.hint;
+                color: Runout.hint-warn ? Theme.warn : Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
             }
             Rectangle {
                 vertical-stretch: 1;
             }
             HorizontalLayout {
-                height: 40px;
-                spacing: 6px;
-                Btn {
-                    text: "Выгрузить";
-                    clicked => {
-                        Printer.paused-gcode("MOVE_TO_TRASH\nM109 S" + runout.t + "\nM83\nG1 E10 F300\nG1 E-15 F2400\nG4 P1500\nG1 E-60 F1200\nM400");
-                        Printer.toast = "Выгрузка…";
-                    }
-                }
-                Btn {
-                    text: "Загрузить";
-                    clicked => {
-                        Printer.paused-gcode("MOVE_TO_TRASH\nM109 S" + runout.t + "\nM83\nG1 E60 F300\nG1 E30 F150\nG1 E-2 F1800\nM400");
-                        Printer.toast = "Загрузка…";
-                    }
-                }
-            }
-            HorizontalLayout {
-                height: 40px;
+                height: 38px;
                 spacing: 6px;
                 Btn {
                     text: "Отменить печать";
@@ -517,13 +504,108 @@ export component MainWindow inherits Window {
                         root.confirm = "cancel";
                     }
                 }
-                Btn {
-                    text: "Продолжить";
+                if Runout.step == "unload": Btn {
+                    text: Runout.busy ? "Выгружаю…" : "Выгрузить остаток";
+                    enabled: !Runout.busy;
+                    base: Theme.accent;
+                    fg: Theme.on-accent;
+                    clicked => {
+                        Runout.unload();
+                    }
+                }
+                if Runout.step == "unload" && !Runout.busy: Btn {
+                    text: "Уже вынут";
+                    clicked => {
+                        Runout.skip-unload();
+                    }
+                }
+                if Runout.step == "insert": Btn {
+                    text: "Загрузить";
                     enabled: Printer.filament-detected;
                     base: Theme.accent;
                     fg: Theme.on-accent;
                     clicked => {
-                        Printer.resume();
+                        Runout.load();
+                    }
+                }
+                if Runout.step == "load": Btn {
+                    text: "Загружаю…";
+                    enabled: false;
+                }
+                if Runout.step == "check": Btn {
+                    text: Runout.busy ? "Выдавливаю…" : "Ещё 30 мм";
+                    enabled: !Runout.busy;
+                    clicked => {
+                        Runout.more();
+                    }
+                }
+                if Runout.step == "check" || Runout.step == "resume": Btn {
+                    text: Runout.step == "resume" ? "Продолжаю…" : "Продолжить печать";
+                    enabled: Runout.step == "check" && !Runout.busy && Printer.filament-detected;
+                    base: Theme.accent;
+                    fg: Theme.on-accent;
+                    clicked => {
+                        Runout.resume();
+                    }
+                }
+            }
+        }
+    }
+
+    // A longer job (nozzle wipe, calibration) step by step; «Скрыть» leaves it running
+    if Task.active && Task.shown: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            HorizontalLayout {
+                Text {
+                    text: Task.title;
+                    color: Task.state == "failed" ? Theme.err : Task.state == "done" ? Theme.ok : Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: Task.info;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            StepList {
+                steps: Task.steps;
+            }
+            Text {
+                text: Task.hint;
+                color: Task.state == "failed" ? Theme.err : Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+            }
+            HorizontalLayout {
+                height: 38px;
+                spacing: 6px;
+                if Task.state == "running": Btn {
+                    text: "Скрыть";
+                    clicked => {
+                        Task.shown = false;
+                    }
+                }
+                if Task.state != "running": Btn {
+                    text: "Готово";
+                    base: Theme.accent;
+                    fg: Theme.on-accent;
+                    clicked => {
+                        Task.close();
                     }
                 }
             }

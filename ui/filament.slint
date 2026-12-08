@@ -10,7 +10,7 @@ export component FilamentPage inherits HorizontalLayout {
     // Material for the small buttons, as a position in Change.materials; starts at what is loaded
     in-out property <int> sel: Change.loaded-index >= 0 ? Change.loaded-index : 3;
     property <int> temp: Change.materials.length > root.sel ? Change.materials[root.sel].nozzle : 260;
-    property <bool> free: !Printer.job-running;
+    property <bool> free: !Printer.job-running && Printer.busy == "";
     // Heat first only when the nozzle is noticeably colder than the chosen temperature
     property <string> heat: Printer.nozzle-temp < root.temp - 10 ? "M109 S" + root.temp + "\n" : "";
     // CLEAR_NOZZLE wipes on the tab at the back of the bed and its silicone brush, which only
@@ -21,12 +21,6 @@ export component FilamentPage inherits HorizontalLayout {
     // «Сушка»: the drying page
     callback open-dryer();
 
-    function run(note: string, script: string) {
-        Printer.gcode(script);
-        if (root.free) {
-            Printer.toast = note;
-        }
-    }
 
     spacing: 6px;
 
@@ -73,8 +67,8 @@ export component FilamentPage inherits HorizontalLayout {
         VerticalLayout {
             padding: 6px;
             spacing: 6px;
-            if Printer.job-running: Text {
-                text: "Во время печати недоступно";
+            if Printer.job-running || Printer.busy != "": Text {
+                text: Printer.job-running ? "Во время печати недоступно" : "Принтер занят: " + Printer.busy;
                 color: Theme.warn;
                 font-size: 11px;
             }
@@ -99,7 +93,8 @@ export component FilamentPage inherits HorizontalLayout {
                     text-size: 13px;
                     enabled: root.free;
                     clicked => {
-                        root.run("Выдавливаю 10 мм", "MOVE_TO_TRASH\n" + root.heat + "M83\nG1 E10 F300");
+                        Printer.busy-gcode(root.heat != "" ? "Нагрев и выдавливание 10 мм" : "Выдавливаю 10 мм",
+                            "MOVE_TO_TRASH\n" + root.heat + "M83\nG1 E10 F300\nM400");
                     }
                 }
                 Btn {
@@ -107,7 +102,8 @@ export component FilamentPage inherits HorizontalLayout {
                     text-size: 13px;
                     enabled: root.free;
                     clicked => {
-                        root.run("Втягиваю 10 мм", root.heat + "M83\nG1 E-10 F600");
+                        Printer.busy-gcode(root.heat != "" ? "Нагрев и втягивание 10 мм" : "Втягиваю 10 мм",
+                            root.heat + "M83\nG1 E-10 F600\nM400");
                     }
                 }
             }
@@ -119,8 +115,7 @@ export component FilamentPage inherits HorizontalLayout {
                     text-size: 13px;
                     enabled: root.free;
                     clicked => {
-                        root.run("Очистка сопла при " + root.temp + "°…",
-                            root.to-wipe-height + "CLEAR_NOZZLE HOTEND=" + root.temp + "\nM104 S0\nM106 S0");
+                        Printer.clean-nozzle(root.temp, root.to-wipe-height);
                     }
                 }
                 Btn {

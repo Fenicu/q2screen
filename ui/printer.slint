@@ -7,6 +7,21 @@ export struct FileItem {
     subtitle: string,
     thumb: image,
     has-thumb: bool,
+    // The last print of the file: ok | warn | err, run | pause while it prints now, "" if never printed
+    status: string,
+    // "готово ×4", "отменена", "не печатался"
+    status-text: string,
+    // "2 дн назад · 2 из 3", "на 37%, вчера"
+    status-when: string,
+}
+
+// One print of the selected file, for its card.
+export struct RunItem {
+    // ok | warn | err | run | pause
+    kind: string,
+    word: string,
+    when: string,
+    detail: string,
 }
 
 // One object of the running print, as EXCLUDE_OBJECT knows it.
@@ -78,9 +93,19 @@ export global Printer {
     // false: commands are not sent (development PC talking to a real printer)
     in-out property <bool> control-enabled;
     in-out property <string> klippy-text: "—";
+    // q2screen's own version (Cargo.toml)
+    in-out property <string> version;
 
     // Header
     in-out property <string> state-text: "Подключение…";
+    // A command from the screen is running ("Парковка · 12 с"): the header shows it instead
+    in-out property <string> busy;
+    // Before the first layer: what PRINT_START is doing ("Нагрев стола 72° → 90°")
+    in-out property <string> prep;
+    // Start a longer command; the header shows `label` until it ends
+    callback busy-gcode(string, string);
+    // QIDI's CLEAR_NOZZLE at this temperature, after `prefix` (homing or Z for the brush)
+    callback clean-nozzle(int, string);
     // standby | printing | paused | complete | cancelled | error | offline
     in-out property <string> state-kind: "offline";
 
@@ -159,6 +184,13 @@ export global Printer {
     in-out property <string> sel-info;
     in-out property <image> sel-thumb;
     in-out property <bool> sel-has-thumb;
+    // The selected file's history: "Печаталась 3 раза:", "2 готово", "1 ошибка" (err | warn)
+    in-out property <string> sel-hist-title;
+    in-out property <string> sel-hist-ok;
+    in-out property <string> sel-hist-bad;
+    in-out property <string> sel-hist-bad-kind;
+    // The last three prints, newest first
+    in-out property <[RunItem]> sel-runs;
 
     // Short message shown under the header for a few seconds
     in-out property <string> toast;
@@ -328,4 +360,49 @@ export global Lock {
     callback setup();
     callback disable();
     callback cancel();
+}
+
+// One step of a longer printer job: done | now | todo | fail. `value` is the live reading
+// ("212° → 260°", "36 / 90 мм"); `progress` 0..1 draws a bar, below 0 none.
+export struct TaskStep {
+    text: string,
+    state: string,
+    value: string,
+    progress: float,
+}
+
+// A job that runs for minutes (nozzle wipe, calibrations): src/task.rs keeps it on screen with
+// its steps; it can be hidden and keeps running, the header shows it meanwhile.
+export global Task {
+    // There is a job running or its result is still to be seen
+    in-out property <bool> active;
+    // The full-screen view is open
+    in-out property <bool> shown;
+    in-out property <string> title;
+    // Right side of the title: material and temperature, time so far
+    in-out property <string> info;
+    in-out property <[TaskStep]> steps;
+    // What the user should do (or that nothing is needed)
+    in-out property <string> hint;
+    // running | done | failed
+    in-out property <string> state;
+    callback close();
+}
+
+// The filament ran out mid-print (src/runout.rs): stays until the print goes on or is cancelled.
+export global Runout {
+    in-out property <bool> active;
+    // unload | insert | load | check | resume
+    in-out property <string> step;
+    // A printer script of this screen is running
+    in-out property <bool> busy;
+    in-out property <string> info;
+    in-out property <[TaskStep]> steps;
+    in-out property <string> hint;
+    in-out property <bool> hint-warn;
+    callback unload();
+    callback skip-unload();
+    callback load();
+    callback more();
+    callback resume();
 }

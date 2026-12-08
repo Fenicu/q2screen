@@ -7,7 +7,7 @@ export component CalibPage inherits HorizontalLayout {
     // Mesh and shaper move the toolhead over the bed, saving restarts Klipper: the window asks
     callback ask(string);
 
-    property <bool> free: !Printer.job-running && Calib.running == "" && Printer.klippy-ready;
+    property <bool> free: !Printer.job-running && Calib.running == "" && Printer.klippy-ready && Printer.busy == "";
     property <int> rows: Calib.mesh-cols > 0 ? Calib.mesh.length / Calib.mesh-cols : 0;
     property <length> cell-w: 168px / max(1, Calib.mesh-cols);
     property <length> cell-h: min(19px, 114px / max(1, root.rows));

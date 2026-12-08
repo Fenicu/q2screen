@@ -1,7 +1,26 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
 import { Printer, Screen } from "printer.slint";
 import { Btn, Card, Choice, Thumb } from "widgets.slint";
+
+// Tick, cross or stop square in the colour of a print outcome (ok | warn | err);
+// play or pause bars for the print going on now (run | pause).
+component Outcome inherits Rectangle {
+    in property <string> kind;
+    width: 13px;
+    height: 13px;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.kind == "ok" ? Icons.done : root.kind == "warn" ? Icons.stopped : root.kind == "run" ? Icons.running : root.kind == "pause" ? Icons.paused : Icons.failed;
+        stroke: root.kind == "ok" ? Theme.ok : root.kind == "warn" ? Theme.warn : root.kind == "run" || root.kind == "pause" ? Theme.info : Theme.err;
+        stroke-width: 3px;
+        fill: transparent;
+    }
+}
 
 export component FilesPage inherits Rectangle {
     // The selected file's card is open over the list
@@ -59,7 +78,7 @@ export component FilesPage inherits Rectangle {
                 }
             }
         }
-        ListView {
+        list := ListView {
             // drag with a finger (touches arrive as mouse events)
             mouse-drag-pan-enabled: true;
             x: 4px;
@@ -68,6 +87,8 @@ export component FilesPage inherits Rectangle {
             height: parent.height - 42px;
             for f in Printer.files: Rectangle {
                 height: 46px;
+                // as wide as the list shows, so long names elide instead of pushing the status out
+                width: list.visible-width;
                 border-radius: 6px;
                 background: touch.pressed ? Theme.card2 : transparent;
                 touch := TouchArea {
@@ -81,7 +102,10 @@ export component FilesPage inherits Rectangle {
                 }
                 HorizontalLayout {
                     padding: 4px;
+                    // room for the list's scroll bar
+                    padding-right: 12px;
                     spacing: 8px;
+                    width: parent.width;
                     Thumb {
                         width: 38px;
                         source: f.thumb;
@@ -103,6 +127,34 @@ export component FilesPage inherits Rectangle {
                             overflow: elide;
                         }
                     }
+                    VerticalLayout {
+                        width: 132px;
+                        alignment: center;
+                        spacing: 1px;
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 4px;
+                            if f.status != "": VerticalLayout {
+                                alignment: center;
+                                Outcome {
+                                    kind: f.status;
+                                }
+                            }
+                            Text {
+                                text: f.status-text;
+                                color: f.status == "ok" ? Theme.ok : f.status == "warn" ? Theme.warn : f.status == "err" ? Theme.err : f.status == "run" || f.status == "pause" ? Theme.info : Theme.muted;
+                                font-size: f.status == "" ? 11px : 12px;
+                                overflow: elide;
+                            }
+                        }
+                        if f.status-when != "": Text {
+                            text: f.status-when;
+                            color: Theme.muted;
+                            font-size: 11px;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                        }
+                    }
                 }
             }
         }
@@ -120,12 +172,11 @@ export component FilesPage inherits Rectangle {
             spacing: 8px;
             HorizontalLayout {
                 spacing: 10px;
-                vertical-stretch: 1;
                 VerticalLayout {
                     alignment: start;
                     Thumb {
-                        width: 130px;
-                        height: 130px;
+                        width: 100px;
+                        height: 100px;
                         source: Printer.sel-thumb;
                         has-image: Printer.sel-has-thumb;
                     }
@@ -146,6 +197,65 @@ export component FilesPage inherits Rectangle {
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
+                    }
+                }
+            }
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: start;
+                spacing: 2px;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.card2;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Text {
+                        text: Printer.sel-hist-title;
+                        color: Printer.sel-runs.length == 0 ? Theme.muted : Theme.text;
+                        font-size: 12px;
+                    }
+                    if Printer.sel-hist-ok != "": Text {
+                        text: Printer.sel-hist-ok;
+                        color: Theme.ok;
+                        font-size: 12px;
+                    }
+                    if Printer.sel-hist-bad != "": Text {
+                        text: Printer.sel-hist-bad;
+                        color: Printer.sel-hist-bad-kind == "err" ? Theme.err : Theme.warn;
+                        font-size: 12px;
+                    }
+                }
+                for r in Printer.sel-runs: HorizontalLayout {
+                    height: 16px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Outcome {
+                            kind: r.kind;
+                        }
+                    }
+                    Text {
+                        width: 64px;
+                        text: r.word;
+                        color: r.kind == "ok" ? Theme.text : r.kind == "warn" ? Theme.warn : r.kind == "run" || r.kind == "pause" ? Theme.info : Theme.err;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: r.when;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: r.detail;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
                     }
                 }
             }

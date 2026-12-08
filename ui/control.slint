@@ -4,7 +4,8 @@ import { Btn, Card } from "widgets.slint";
 
 export component ControlPage inherits HorizontalLayout {
     in-out property <float> step: 10;
-    property <bool> free: !Printer.job-running;
+    // nothing printing and no homing still under way (moves would queue up behind it)
+    property <bool> free: !Printer.job-running && Printer.busy == "";
 
     function jog(axis: string, dist: float) {
         Printer.gcode("G91\nG1 " + axis + dist + " F" + (axis == "Z" ? 600 : 6000) + "\nG90");
@@ -46,7 +47,7 @@ export component ControlPage inherits HorizontalLayout {
                             text-size: 12px;
                             enabled: root.free;
                             clicked => {
-                                Printer.gcode("G28");
+                                Printer.busy-gcode("Парковка по всем осям", "G28");
                             }
                         }
                         Btn {
@@ -90,7 +91,7 @@ export component ControlPage inherits HorizontalLayout {
                         text: "Z ⌂";
                         enabled: root.free;
                         clicked => {
-                            Printer.gcode("G28 Z");
+                            Printer.busy-gcode("Парковка Z", "G28 Z");
                         }
                     }
                 }

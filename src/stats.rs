@@ -125,7 +125,7 @@ mod tests {
     use super::*;
 
     fn job(path: &str, status: &str, start: f64, dur: f64) -> JobStat {
-        JobStat { path: path.into(), status: status.into(), start, print_duration: dur, filament_mm: 1000.0, grams: Some(3.0) }
+        JobStat { path: path.into(), status: status.into(), start, print_duration: dur, filament_mm: 1000.0, grams: Some(3.0), fraction: None }
     }
 
     #[test]

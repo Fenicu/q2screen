@@ -109,6 +109,22 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
         bridge::apply(&ui, Update::State(st));
     }
 
+    match opts.demo.as_deref() {
+        Some("nozzle") => crate::nozzle::demo(&ui),
+        Some("busy") => crate::task::start_busy(&ui, "Парковка по всем осям"),
+        Some("prep") => {
+            let mut st = mock::state("printing");
+            st.layer = 0;
+            st.progress = 0.0;
+            st.print_duration = 0.0;
+            st.bed = (72.0, 90.0);
+            bridge::apply(&ui, Update::State(st));
+        }
+        Some(d) if d.starts_with("cal-") => crate::calib::demo(&ui, &d[4..]),
+        Some(d) if d.starts_with("runout-") => crate::runout::demo(&ui, &d[7..]),
+        _ => {}
+    }
+
     window.set_size(slint::PhysicalSize::new(W, H));
     ui.show()?;
     let mut buf = vec![PremultipliedRgbaColor::default(); (W * H) as usize];

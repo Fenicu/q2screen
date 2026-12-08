@@ -9,10 +9,14 @@ mod material;
 mod mock;
 mod moonraker;
 mod net;
+mod nozzle;
+mod prep;
+mod runout;
 mod settings;
 mod snapshot;
 mod state;
 mod stats;
+mod task;
 mod touch;
 
 use std::path::PathBuf;
@@ -42,7 +46,8 @@ q2screen [options]
     --sleep           show the screen asleep
     --preview         show the printing model full screen
     --lock            show the lock screen (PIN 1234)
-    --dry             show a filament drying in progress";
+    --dry             show a filament drying in progress
+    --demo NAME       show a job screen: nozzle, runout-unload/insert/load/check, cal-mesh, cal-shaper, busy, prep";
 
 pub struct Options {
     pub url: String,
@@ -62,6 +67,8 @@ pub struct Options {
     pub preview: bool,
     pub lock: bool,
     pub dry: bool,
+    /// Snapshot of a job screen: nozzle | runout-STEP | cal-mesh | cal-shaper | busy | prep
+    pub demo: Option<String>,
 }
 
 impl Options {
@@ -85,6 +92,7 @@ impl Options {
             preview: false,
             lock: false,
             dry: false,
+            demo: None,
         };
         let mut it = args.into_iter();
         while let Some(a) = it.next() {
@@ -107,6 +115,7 @@ impl Options {
                 "--preview" => o.preview = true,
                 "--lock" => o.lock = true,
                 "--dry" => o.dry = true,
+                "--demo" => o.demo = Some(val()?),
                 "-h" | "--help" => {
                     println!("{USAGE}");
                     std::process::exit(0);

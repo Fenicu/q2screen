@@ -8,12 +8,36 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
 use crate::display::Display;
-use crate::link::{Command, FileEntry, FileMeta, History, LastJob, Printed, Sender, Thumb, Update};
+use crate::link::{Command, FileEntry, FileMeta, History, JobStat, LastJob, Printed, Sender, Thumb, Update};
 use crate::net::{NetCommand, NetInfo, NetSender, WifiNet};
-use crate::state::{self, format_duration};
+use crate::state::{self, PrinterState, format_duration};
 use crate::settings::FileSort;
 use crate::touch::TouchEvent;
-use crate::{FileItem, Kb, MainWindow, Net, Printer, Screen, WifiItem};
+use crate::{FileItem, Kb, MainWindow, Net, Printer, RunItem, Screen, WifiItem};
+
+/// The print going on now, as the file list shows it.
+#[derive(Debug, Clone, PartialEq)]
+struct Printing {
+    path: String,
+    paused: bool,
+    /// Whole per cent
+    percent: u32,
+}
+
+impl Printing {
+    fn of(st: &PrinterState) -> Option<Self> {
+        (st.job_running() && !st.filename.is_empty()).then(|| Printing {
+            path: st.filename.clone(),
+            paused: st.print_state == "paused",
+            percent: (st.progress.clamp(0.0, 1.0) * 100.0).floor() as u32,
+        })
+    }
+
+    /// Colour key and word: "run", "печатается" or "pause", "на паузе".
+    fn outcome(&self) -> (&'static str, &'static str) {
+        if self.paused { ("pause", "на паузе") } else { ("run", "печатается") }
+    }
+}
 
 /// UI-thread state that does not live in Slint properties.
 #[derive(Default)]
@@ -29,6 +53,10 @@ struct UiState {
     /// The file list as Moonraker sent it, and when each file was last printed
     files_raw: Vec<FileEntry>,
     printed: HashMap<String, Printed>,
+    /// Every job of the history, newest first
+    jobs: Vec<JobStat>,
+    /// The file printing now
+    printing: Option<Printing>,
     /// Newest finished job, shown on the main screen when idle
     last: Option<LastJob>,
     sort: FileSort,
@@ -48,6 +76,7 @@ pub fn init(ui: &MainWindow, display: Option<Rc<Display>>) {
     UI.with(|s| {
         let mut s = s.borrow_mut();
         ui.global::<Printer>().set_files(ModelRc::from(s.files.clone()));
+        ui.global::<Printer>().set_version(env!("CARGO_PKG_VERSION").into());
         ui.global::<Net>().set_networks(ModelRc::from(s.networks.clone()));
         s.display = display;
         s.sort = sort;
@@ -130,6 +159,9 @@ pub fn wire(ui: &MainWindow, tx: Sender, net: NetSender) {
     crate::calib::wire(ui, Rc::new(send.clone()));
     crate::stats::wire(ui, Rc::new(send.clone()));
     crate::lock::wire(ui);
+    crate::task::wire(ui);
+    crate::nozzle::wire(ui, Rc::new(send.clone()));
+    crate::runout::wire(ui, Rc::new(send.clone()));
 
     {
         let send = send.clone();
@@ -191,6 +223,25 @@ pub fn wire(ui: &MainWindow, tx: Sender, net: NetSender) {
                     send(Command::PrintStart(file.to_string()));
                 }
             }
+        });
+    }
+    {
+        // Longer commands (homing, extrude): the header says what runs until it ends
+        let send = send.clone();
+        let weak = ui.as_weak();
+        p.on_busy_gcode(move |label, script| {
+            let Some(ui) = weak.upgrade() else { return };
+            let p = ui.global::<Printer>();
+            if p.get_job_running() {
+                p.set_toast("Недоступно во время печати".into());
+                return;
+            }
+            if !p.get_busy().is_empty() {
+                p.set_toast("Принтер занят, подождите".into());
+                return;
+            }
+            crate::task::start_busy(&ui, &label);
+            send(Command::Script { tag: format!("busy:{label}"), script: script.to_string() });
         });
     }
     {
@@ -358,6 +409,57 @@ pub fn select(ui: &MainWindow, path: &str) {
     p.set_sel_title(title_of(path).into());
     p.set_sel_info("Загрузка…".into());
     p.set_sel_has_thumb(false);
+    show_sel_history(ui);
+}
+
+/// The file printing now shows as such in the list and its card; the per cent ticks in place.
+fn on_printing(ui: &MainWindow, st: &PrinterState) {
+    let now = Printing::of(st);
+    let old = UI.with(|s| std::mem::replace(&mut s.borrow_mut().printing, now.clone()));
+    if old == now {
+        return;
+    }
+    let path = |p: &Option<Printing>| p.as_ref().map(|p| p.path.clone());
+    if path(&old) != path(&now) {
+        render_files();
+    } else if let Some(n) = &now {
+        UI.with(|s| {
+            let s = s.borrow();
+            let Some(&row) = s.file_rows.get(&n.path) else { return };
+            if let Some(mut item) = s.files.row_data(row) {
+                let (status, text, when) = row_status(&runs_of(&s.jobs, &n.path), Some(n));
+                item.status = status.into();
+                item.status_text = text.into();
+                item.status_when = when.into();
+                s.files.set_row_data(row, item);
+            }
+        });
+    }
+    let sel = ui.global::<Printer>().get_sel_path().to_string();
+    if path(&old).as_deref() == Some(sel.as_str()) || path(&now).as_deref() == Some(sel.as_str()) {
+        show_sel_history(ui);
+    }
+}
+
+/// The history block of the selected file's card.
+fn show_sel_history(ui: &MainWindow) {
+    let p = ui.global::<Printer>();
+    let path = p.get_sel_path().to_string();
+    let card = UI.with(|s| {
+        let s = s.borrow();
+        let now = s.printing.as_ref().filter(|n| n.path == path);
+        card_history(&runs_of(&s.jobs, &path), now)
+    });
+    p.set_sel_hist_title(card.title.into());
+    p.set_sel_hist_ok(card.ok.into());
+    p.set_sel_hist_bad(card.bad.into());
+    p.set_sel_hist_bad_kind(card.bad_kind.into());
+    let rows: Vec<RunItem> = card
+        .runs
+        .into_iter()
+        .map(|r| RunItem { kind: r.kind.into(), word: r.word.into(), when: r.when.into(), detail: r.detail.into() })
+        .collect();
+    p.set_sel_runs(ModelRc::new(VecModel::from(rows)));
 }
 
 pub fn apply(ui: &MainWindow, update: Update) {
@@ -367,13 +469,31 @@ pub fn apply(ui: &MainWindow, update: Update) {
             if state::apply(ui, &st) {
                 activity();
             }
+            on_printing(ui, &st);
+            crate::prep::on_state(ui, &st);
+            if !ui.global::<Printer>().get_prep().is_empty() {
+                ui.global::<Printer>().set_state_text("Подготовка к печати".into());
+            }
+            crate::nozzle::on_state(ui, &st);
+            crate::runout::on_state(ui, &st);
             crate::change::on_state(ui, &st);
             crate::dryer::on_state(ui, &st);
             crate::calib::on_state(ui, &st);
         }
         Update::ScriptDone { tag, error } if tag.starts_with("cal:") => crate::calib::on_script_done(ui, &tag, error),
+        Update::ScriptDone { tag, error } if tag == crate::nozzle::TAG => crate::nozzle::on_script_done(ui, error),
+        Update::ScriptDone { tag, error } if tag.starts_with(crate::runout::TAG) => crate::runout::on_script_done(ui, &tag, error),
+        Update::ScriptDone { tag, error } if tag.starts_with("busy:") => {
+            crate::task::end_busy(ui);
+            if let Some(e) = error {
+                p.set_toast(format!("{}: {e}", tag.trim_start_matches("busy:")).into());
+            }
+        }
         Update::ScriptDone { tag, error } => crate::change::on_script_done(ui, &tag, error),
-        Update::GcodeResponse(line) => crate::calib::on_response(&line),
+        Update::GcodeResponse(line) => {
+            crate::calib::on_response(&line);
+            crate::prep::on_response(&line);
+        }
         Update::Calibration(info) => crate::calib::on_info(ui, &info),
         Update::Totals(t) => crate::stats::on_totals(ui, t),
         Update::Files(files) => {
@@ -382,8 +502,13 @@ pub fn apply(ui: &MainWindow, update: Update) {
         }
         Update::History(History { printed, last, jobs }) => {
             crate::stats::on_history(ui, &jobs);
-            UI.with(|s| s.borrow_mut().printed = printed);
+            UI.with(|s| {
+                let mut s = s.borrow_mut();
+                s.printed = printed;
+                s.jobs = jobs;
+            });
             render_files();
+            show_sel_history(ui);
             show_last(ui, last);
         }
         Update::LastThumb { path, thumb } => {
@@ -503,23 +628,145 @@ fn render_files() {
             .iter()
             .map(|f| {
                 let thumb = s.thumbs.get(&f.path).cloned();
-                let when = match (s.sort, s.printed.get(&f.path)) {
-                    (FileSort::Printed, Some(t)) => format!("печать {}", ago(t.start)),
-                    (FileSort::Printed, None) => "не печатался".into(),
-                    _ => ago(f.modified),
-                };
+                let now = s.printing.as_ref().filter(|n| n.path == f.path);
+                let (status, status_text, status_when) = row_status(&runs_of(&s.jobs, &f.path), now);
                 FileItem {
                     path: f.path.clone().into(),
                     title: title_of(&f.path).into(),
-                    subtitle: format!("{} · {when}", format_size(f.size)).into(),
+                    subtitle: format!("{} · загружен {}", format_size(f.size), ago(f.modified)).into(),
                     has_thumb: thumb.is_some(),
                     thumb: thumb.unwrap_or_default(),
+                    status: status.into(),
+                    status_text: status_text.into(),
+                    status_when: status_when.into(),
                 }
             })
             .collect();
         s.file_rows = files.iter().enumerate().map(|(i, f)| (f.path.clone(), i)).collect();
         s.files.set_vec(items);
     });
+}
+
+/// A file's finished prints, newest first (the running one is not an outcome yet).
+fn runs_of<'a>(jobs: &'a [JobStat], path: &str) -> Vec<&'a JobStat> {
+    jobs.iter().filter(|j| j.path == path && j.status != "in_progress").collect()
+}
+
+/// Colour key and word for a job's outcome.
+fn outcome(status: &str) -> (&'static str, &'static str) {
+    match status {
+        "completed" => ("ok", "готово"),
+        "cancelled" => ("warn", "отменена"),
+        "error" => ("err", "ошибка"),
+        _ => ("err", "прервана"),
+    }
+}
+
+/// When a job ended, near enough: history keeps its start and how long it printed.
+fn ended(j: &JobStat) -> f64 {
+    j.start + j.print_duration
+}
+
+/// "на 37%" for a print that did not finish, when the share is known.
+fn stopped_at(j: &JobStat) -> Option<String> {
+    let f = j.fraction.filter(|_| j.status != "completed")?;
+    Some(format!("на {:.0}%", (f * 100.0).floor()))
+}
+
+/// 1 раз, 2 раза, 5 раз.
+fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    match (n % 10, n % 100) {
+        (1, r) if r != 11 => one,
+        (2..=4, r) if !(12..=14).contains(&r) => few,
+        _ => many,
+    }
+}
+
+/// The status column of a file row: colour key, "готово ×4", "2 дн назад · 2 из 3".
+/// While the file prints: "печатается", "62% · 2 из 3".
+fn row_status(runs: &[&JobStat], now: Option<&Printing>) -> (&'static str, String, String) {
+    if let Some(n) = now {
+        let (kind, word) = n.outcome();
+        let ok = runs.iter().filter(|j| j.status == "completed").count();
+        let when = if runs.is_empty() {
+            format!("{}%, впервые", n.percent)
+        } else {
+            format!("{}% · до этого {ok} из {}", n.percent, runs.len())
+        };
+        return (kind, word.into(), when);
+    }
+    let Some(last) = runs.first() else { return ("", "не печатался".into(), String::new()) };
+    let (kind, word) = outcome(&last.status);
+    let n = runs.len();
+    let ok = runs.iter().filter(|j| j.status == "completed").count();
+    let when = ago(ended(last));
+    if kind == "ok" {
+        if ok == n {
+            let text = if n > 1 { format!("{word} ×{n}") } else { word.into() };
+            (kind, text, when)
+        } else {
+            (kind, word.into(), format!("{when} · {ok} из {n}"))
+        }
+    } else {
+        let when = stopped_at(last).map_or(when.clone(), |at| format!("{at}, {when}"));
+        (kind, word.into(), when)
+    }
+}
+
+struct Run {
+    kind: &'static str,
+    word: &'static str,
+    when: String,
+    detail: String,
+}
+
+struct CardHistory {
+    title: String,
+    ok: String,
+    bad: String,
+    bad_kind: &'static str,
+    runs: Vec<Run>,
+}
+
+/// "Печаталась 3 раза:", "2 готово", "1 ошибка" and the last three prints.
+/// The print going on now comes first in the list of runs.
+fn card_history(runs: &[&JobStat], now: Option<&Printing>) -> CardHistory {
+    let n = runs.len();
+    let count = |st: &[&str]| runs.iter().filter(|j| st.contains(&j.status.as_str())).count();
+    let ok = count(&["completed"]);
+    let cancelled = count(&["cancelled"]);
+    let failed = n - ok - cancelled;
+    let mut bad = Vec::new();
+    if failed > 0 {
+        bad.push(format!("{failed} {}", plural(failed, "ошибка", "ошибки", "ошибок")));
+    }
+    if cancelled > 0 {
+        bad.push(format!("{cancelled} {}", plural(cancelled, "отмена", "отмены", "отмен")));
+    }
+    let current = now.map(|p| {
+        let (kind, word) = p.outcome();
+        Run { kind, word, when: "сейчас".into(), detail: format!("{}%", p.percent) }
+    });
+    CardHistory {
+        title: match (n, now) {
+            (0, Some(_)) => "Печатается впервые".into(),
+            _ if n == 0 => "Ещё не печаталась".into(),
+            _ => format!("Печаталась {n} {}:", plural(n, "раз", "раза", "раз")),
+        },
+        ok: if ok > 0 { format!("{ok} готово") } else { String::new() },
+        bad: bad.join(", "),
+        bad_kind: if failed > 0 { "err" } else { "warn" },
+        runs: current
+            .into_iter()
+            .chain(runs.iter().map(|j| {
+                let (kind, word) = outcome(&j.status);
+                let time = (j.print_duration > 0.0).then(|| format_duration(j.print_duration));
+                let detail: Vec<String> = stopped_at(j).into_iter().chain(time).collect();
+                Run { kind, word, when: ago(ended(j)), detail: detail.join(" · ") }
+            }))
+            .take(3)
+            .collect(),
+    }
 }
 
 /// Date: newest first. Name: alphabetical, ignoring case. Printed: most recently printed
@@ -622,20 +869,21 @@ fn ago(modified: f64) -> String {
     }
 }
 
+/// Two short lines, so a file name over two lines still leaves room for the history:
+/// "10 ч 59 мин · 213 г", "ABS · слой 0.20 мм".
 fn meta_info(m: &FileMeta) -> String {
-    let mut lines = Vec::new();
-    if let Some(t) = m.estimated_time {
-        lines.push(format!("Время: {}", format_duration(t)));
-    }
-    if let Some(g) = m.filament_g {
-        lines.push(format!("Пластик: {g:.0} г"));
-    }
-    if let Some(t) = &m.filament_type {
-        lines.push(format!("Материал: {}", t.split(';').next().unwrap_or(t)));
-    }
-    if let Some(h) = m.layer_height {
-        lines.push(format!("Слой: {h:.2} мм"));
-    }
+    let first: Vec<String> = [m.estimated_time.map(format_duration), m.filament_g.map(|g| format!("{g:.0} г"))]
+        .into_iter()
+        .flatten()
+        .collect();
+    let second: Vec<String> = [
+        m.filament_type.as_ref().map(|t| t.split(';').next().unwrap_or(t).to_string()),
+        m.layer_height.map(|h| format!("слой {h:.2} мм")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let lines: Vec<String> = [first.join(" · "), second.join(" · ")].into_iter().filter(|l| !l.is_empty()).collect();
     if lines.is_empty() { "Нет данных слайсера".into() } else { lines.join("\n") }
 }
 
@@ -680,5 +928,36 @@ mod tests {
         assert_eq!(kind, "warn");
         assert_eq!(info, "Отменена");
         assert_eq!(detail, "1 ч 32 мин · 10.8 м пластика · файла больше нет");
+    }
+
+    fn job(status: &str, fraction: f64) -> JobStat {
+        JobStat { path: "a.gcode".into(), status: status.into(), fraction: Some(fraction), print_duration: 600.0, ..Default::default() }
+    }
+
+    #[test]
+    fn file_status_and_card_history() {
+        let (ok, err) = (job("completed", 1.0), job("error", 0.237));
+        let mixed = [&ok, &err, &ok];
+        let (kind, text, when) = row_status(&mixed, None);
+        assert_eq!((kind, text.as_str()), ("ok", "готово"));
+        assert!(when.ends_with(" · 2 из 3"));
+        assert_eq!(row_status(&[&ok, &ok], None).1, "готово ×2");
+        let (kind, _, when) = row_status(&[&err, &ok], None);
+        assert_eq!(kind, "err");
+        assert!(when.starts_with("на 23%, "));
+        assert_eq!(row_status(&[], None), ("", "не печатался".into(), String::new()));
+
+        let card = card_history(&mixed, None);
+        assert_eq!((card.title.as_str(), card.ok.as_str(), card.bad.as_str()), ("Печаталась 3 раза:", "2 готово", "1 ошибка"));
+        assert_eq!(card.runs[1].detail, "на 23% · 10 мин");
+        assert_eq!(card.runs[0].detail, "10 мин");
+        assert_eq!(plural(5, "раз", "раза", "раз"), "раз");
+        let now = Printing { path: "a.gcode".into(), paused: false, percent: 62 };
+        assert_eq!(row_status(&mixed, Some(&now)), ("run", "печатается".into(), "62% · до этого 2 из 3".into()));
+        assert_eq!(row_status(&[], Some(&now)).2, "62%, впервые");
+        let card = card_history(&mixed, Some(&now));
+        assert_eq!((card.runs.len(), card.runs[0].word, card.runs[0].detail.as_str()), (3, "печатается", "62%"));
+        assert_eq!(card_history(&[], Some(&now)).title, "Печатается впервые");
+        assert_eq!(plural(22, "ошибка", "ошибки", "ошибок"), "ошибки");
     }
 }

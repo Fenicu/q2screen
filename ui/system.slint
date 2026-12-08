@@ -131,7 +131,7 @@ export component SystemPage inherits VerticalLayout {
 
     Text {
         text: "Klipper: " + Printer.klippy-text + " · " + (Printer.control-enabled ? "управление" : "только просмотр")
-            + " · q2screen 0.3";
+            + " · q2screen " + Printer.version;
         color: Printer.control-enabled ? Theme.muted : Theme.warn;
         font-size: 11px;
         overflow: elide;

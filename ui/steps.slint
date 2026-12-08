@@ -1,0 +1,75 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { TaskStep } from "printer.slint";
+
+// Steps of a longer job, one per line: tick for done, orange dot for now, ring for later,
+// red cross for the step that failed. The current step can carry a bar and a live value.
+export component StepList inherits VerticalLayout {
+    in property <[TaskStep]> steps;
+    in property <length> line: 22px;
+    spacing: 1px;
+    for s in root.steps: HorizontalLayout {
+        height: root.line;
+        spacing: 8px;
+        Rectangle {
+            width: 16px;
+            if s.state == "done" || s.state == "fail": Path {
+                width: 15px;
+                height: 15px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: s.state == "done" ? Icons.done : Icons.failed;
+                stroke: s.state == "done" ? Theme.ok : Theme.err;
+                stroke-width: 3px;
+                fill: transparent;
+            }
+            if s.state == "now": Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.accent;
+            }
+            if s.state == "todo": Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                border-width: 1.5px;
+                border-color: Theme.muted;
+            }
+        }
+        Text {
+            text: s.text;
+            color: s.state == "now" ? Theme.text : s.state == "fail" ? Theme.err : Theme.muted;
+            font-size: 13px;
+            font-weight: s.state == "now" ? 700 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: s.progress >= 0 ? 0 : 1;
+            min-width: s.progress >= 0 ? 150px : 0px;
+        }
+        if s.progress >= 0: VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.track;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * max(0, min(1, s.progress));
+                    height: 100%;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+        }
+        if s.value != "": Text {
+            text: s.value;
+            color: s.state == "now" ? Theme.text : Theme.muted;
+            font-size: 12px;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            min-width: s.progress >= 0 ? 84px : 0px;
+        }
+    }
+}

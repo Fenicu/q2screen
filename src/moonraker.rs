@@ -394,10 +394,8 @@ fn parse_history(result: &Value) -> (History, Option<Value>) {
         let status = job.get("status").and_then(Value::as_str).unwrap_or("");
         let meta = job.get("metadata");
         let meta_num = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_f64).filter(|v| *v > 0.0);
-        let grams = match (meta_num("filament_weight_total"), meta_num("filament_total")) {
-            (Some(w), Some(total)) => Some(w * (num("filament_used") / total).min(1.0)),
-            _ => None,
-        };
+        let fraction = meta_num("filament_total").map(|total| (num("filament_used") / total).clamp(0.0, 1.0));
+        let grams = meta_num("filament_weight_total").zip(fraction).map(|(w, f)| w * f);
         history.jobs.push(JobStat {
             path: file.to_string(),
             status: status.to_string(),
@@ -405,6 +403,7 @@ fn parse_history(result: &Value) -> (History, Option<Value>) {
             print_duration: num("print_duration"),
             filament_mm: num("filament_used"),
             grams,
+            fraction,
         });
         if history.last.is_none() && status != "in_progress" {
             history.last = Some(LastJob {

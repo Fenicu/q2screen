@@ -293,6 +293,8 @@ pub struct JobStat {
     pub filament_mm: f64,
     /// From the slicer's weight for the whole file, scaled by how much was used
     pub grams: Option<f64>,
+    /// How much of the file got printed (filament used against the slicer's total), 0..1
+    pub fraction: Option<f64>,
 }
 
 /// Moonraker's job history, newest job first.

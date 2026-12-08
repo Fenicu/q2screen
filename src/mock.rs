@@ -22,44 +22,60 @@ struct DemoFile {
 
 const FILES: &[DemoFile] = &[
     DemoFile {
-        path: "esp32_bmp280_case_ABS.gcode",
-        ago_secs: 600.0,
-        size: 4_034_142,
-        estimate: 4496.0,
-        grams: 26.9,
-        png: Some(include_bytes!("../assets/mock/esp32_bmp280_case_ABS.png")),
+        path: "mini-frames-x12_ABS_3h46m.gcode",
+        ago_secs: 345600.0,
+        size: 32306791,
+        estimate: 13585.0,
+        grams: 27.24,
+        png: Some(include_bytes!("../assets/mock/mini-frames-x12_ABS_3h46m.png")),
     },
     DemoFile {
-        path: "headboard_pocket_shelf_ABS_x2.gcode",
-        ago_secs: 7_200.0,
-        size: 9_876_523,
-        estimate: 31754.0,
-        grams: 204.2,
-        png: Some(include_bytes!("../assets/mock/headboard_pocket_shelf_ABS_x2.png")),
+        path: "cover-A_switch-1u_keystone-1u_ABS_11h0m.gcode",
+        ago_secs: 72000.0,
+        size: 39989166,
+        estimate: 39599.0,
+        grams: 213.08,
+        png: Some(include_bytes!("../assets/mock/cover-A_switch-1u_keystone-1u_ABS_11h0m.png")),
     },
     DemoFile {
-        path: "Tampons Pads_ABS_11h45m.gcode",
-        ago_secs: 300_000.0,
-        size: 6_581_534,
-        estimate: 42301.0,
-        grams: 172.2,
-        png: Some(include_bytes!("../assets/mock/Tampons_Pads_ABS_11h45m.png")),
+        path: "side-panels-2u-x2_opi-cover_ABS_10h9m.gcode",
+        ago_secs: 86400.0,
+        size: 25969245,
+        estimate: 36531.0,
+        grams: 226.92,
+        png: Some(include_bytes!("../assets/mock/side-panels-2u-x2_opi-cover_ABS_10h9m.png")),
     },
     DemoFile {
-        path: "Zero_two_diadem_ABS_3h10m.gcode",
-        ago_secs: 900_000.0,
-        size: 19_006_733,
-        estimate: 11385.0,
-        grams: 18.4,
-        png: Some(include_bytes!("../assets/mock/Zero_two_diadem_ABS_3h10m.png")),
+        path: "side-panels-opi-3u_2u-x2_studs-19std_ABS_17h26m.gcode",
+        ago_secs: 172800.0,
+        size: 45459616,
+        estimate: 62771.0,
+        grams: 366.15,
+        png: Some(include_bytes!("../assets/mock/side-panels-opi-3u_2u-x2_studs-19std_ABS_17h26m.png")),
     },
     DemoFile {
-        path: "calibration/flow_cube_0.2.gcode",
-        ago_secs: 3_200_000.0,
-        size: 402_133,
-        estimate: 1260.0,
-        grams: 4.1,
-        png: None,
+        path: "plinth-end_studs-19std-14long_ABS_9h6m.gcode",
+        ago_secs: 259200.0,
+        size: 37927993,
+        estimate: 32738.0,
+        grams: 130.29,
+        png: Some(include_bytes!("../assets/mock/plinth-end_studs-19std-14long_ABS_9h6m.png")),
+    },
+    DemoFile {
+        path: "rail-5u_handrail-posts-x4_studs-x12_ABS_6h32m.gcode",
+        ago_secs: 432000.0,
+        size: 42403869,
+        estimate: 23526.0,
+        grams: 128.9,
+        png: Some(include_bytes!("../assets/mock/rail-5u_handrail-posts-x4_studs-x12_ABS_6h32m.png")),
+    },
+    DemoFile {
+        path: "window_limiter_ABS_wood_v2.gcode",
+        ago_secs: 777600.0,
+        size: 14170029,
+        estimate: 6630.0,
+        grams: 36.2,
+        png: Some(include_bytes!("../assets/mock/window_limiter_ABS_wood_v2.png")),
     },
 ];
 
@@ -104,14 +120,14 @@ pub fn state(scenario: &str) -> PrinterState {
         .into();
         st.fans = [1.0, 0.0, 0.6];
         st.speed_factor = 1.1;
-        st.filament_used = 7215.0;
+        st.filament_used = 5600.0;
         st.resume_temp = 260.0;
         st.filament_detected = scenario != "runout";
         st.filename = FILES[0].path.into();
         st.progress = 0.62;
-        st.layer = 96;
-        st.total_layers = 175;
-        st.print_duration = 2810.0;
+        st.layer = 28;
+        st.total_layers = 46;
+        st.print_duration = 8420.0;
         st.nozzle = (259.8, 260.0);
         st.bed = (90.1, 90.0);
         st.chamber = (54.6, 55.0);
@@ -119,15 +135,28 @@ pub fn state(scenario: &str) -> PrinterState {
         st.position = [118.4, 151.2, 19.2];
         st.slicer_estimate = Some(FILES[0].estimate);
         st.objects = vec![
-            ObjectInfo { name: "CASE_BASE.STL_ID_0_COPY_0".into(), bbox: [90.75, 136.0, 179.25, 169.5] },
-            ObjectInfo { name: "CASE_LID.STL_ID_1_COPY_0".into(), bbox: [90.75, 100.5, 179.25, 134.0] },
+            ObjectInfo { name: "baroque_frame_fixed_mesh.stl_id_0_copy_0".into(), bbox: [167.13, 171.09, 218.58, 240.09] },
+            ObjectInfo { name: "baroque_frame_fixed_mesh.stl_id_0_copy_1".into(), bbox: [113.68, 171.09, 165.13, 240.09] },
+            ObjectInfo { name: "baroque_frame_fixed_mesh.stl_id_0_copy_2".into(), bbox: [113.68, 100.09, 165.13, 169.09] },
+            ObjectInfo { name: "frame_v3.stl_id_1_copy_0".into(), bbox: [58.68, 195.39, 111.63, 240.09] },
+            ObjectInfo { name: "frame_v3.stl_id_1_copy_1".into(), bbox: [58.68, 148.69, 111.63, 193.39] },
+            ObjectInfo { name: "frame_v3.stl_id_1_copy_2".into(), bbox: [58.68, 102.00, 111.63, 146.69] },
+            ObjectInfo { name: "Object_1_id_2_copy_0".into(), bbox: [174.50, 124.09, 218.58, 169.09] },
+            ObjectInfo { name: "Object_1_id_2_copy_1".into(), bbox: [174.50, 77.16, 218.58, 122.17] },
+            ObjectInfo { name: "Object_1_id_2_copy_2".into(), bbox: [174.50, 30.24, 218.58, 75.25] },
+            ObjectInfo { name: "bot.stl_id_3_copy_0".into(), bbox: [126.72, 65.08, 172.72, 98.12] },
+            ObjectInfo { name: "bot.stl_id_3_copy_1".into(), bbox: [78.90, 65.08, 124.90, 98.12] },
+            ObjectInfo { name: "bot.stl_id_3_copy_2".into(), bbox: [126.53, 29.97, 172.53, 63.01] },
+            ObjectInfo { name: "top.stl_id_4_copy_0".into(), bbox: [99.04, 44.10, 124.53, 63.05] },
+            ObjectInfo { name: "top.stl_id_4_copy_1".into(), bbox: [51.42, 81.05, 76.90, 100.00] },
+            ObjectInfo { name: "top.stl_id_4_copy_2".into(), bbox: [71.56, 44.06, 97.04, 63.01] },
         ];
-        st.current_object = "CASE_BASE.STL_ID_0_COPY_0".into();
+        st.current_object = "frame_v3.stl_id_1_copy_1".into();
     }
     if scenario == "complete" {
         st.progress = 1.0;
-        st.print_duration = 4523.0;
-        st.layer = 175;
+        st.print_duration = 13702.0;
+        st.layer = 46;
         st.nozzle.1 = 0.0;
         st.bed.1 = 0.0;
         st.chamber.1 = 0.0;
@@ -141,45 +170,62 @@ pub fn files() -> Vec<FileEntry> {
     FILES.iter().map(|f| FileEntry { path: f.path.into(), modified: now - f.ago_secs, size: f.size }).collect()
 }
 
-/// Demo job history: the diadem finished an hour ago, the case two hours ago.
+/// Demo job history, newest first: the frames finished an hour ago, the cover before that
+/// (it failed once earlier), a cancelled plinth and a failed window limiter.
 pub fn history() -> History {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    let jobs = [("Zero_two_diadem_ABS_3h10m.gcode", 3_600.0), ("esp32_bmp280_case_ABS.gcode", 7_200.0)];
+    let day = 86_400.0;
+    let frames = "mini-frames-x12_ABS_3h46m.gcode";
+    let cover = "cover-A_switch-1u_keystone-1u_ABS_11h0m.gcode";
+    let plinth = "plinth-end_studs-19std-14long_ABS_9h6m.gcode";
+    let panels = "side-panels-2u-x2_opi-cover_ABS_10h9m.gcode";
+    let rail = "rail-5u_handrail-posts-x4_studs-x12_ABS_6h32m.gcode";
+    let limiter = "window_limiter_ABS_wood_v2.gcode";
+    // file, status, started this long ago, share printed
+    let mut runs: Vec<(&str, &str, f64, f64)> = vec![
+        (frames, "completed", 3_600.0 + 13_585.0, 1.0),
+        (cover, "completed", 7_200.0 + 39_599.0, 1.0),
+        (limiter, "error", 1.6 * day, 0.41),
+        (plinth, "cancelled", 2.4 * day, 0.37),
+        (cover, "error", 3.2 * day, 0.23),
+        (panels, "completed", 4.5 * day, 1.0),
+        (cover, "completed", 5.3 * day, 1.0),
+    ];
+    for i in 0..33 {
+        let path = [frames, panels, rail, plinth][i % 4];
+        runs.push((path, "completed", (6.0 + i as f64 * 2.5) * day, 1.0));
+    }
+    let jobs: Vec<JobStat> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, &(path, status, ago, fraction))| {
+            let full = demo(path).map_or(4_000.0, |f| f.estimate);
+            JobStat {
+                path: path.into(),
+                status: status.into(),
+                start: now - ago,
+                print_duration: full * fraction + (i % 3) as f64 * 60.0,
+                filament_mm: (6_000.0 + (i % 4) as f64 * 4_000.0) * fraction,
+                grams: demo(path).map(|f| f.grams * fraction),
+                fraction: Some(fraction),
+            }
+        })
+        .collect();
+    let mut printed = std::collections::HashMap::new();
+    for (rank, j) in jobs.iter().enumerate() {
+        printed.entry(j.path.clone()).or_insert(Printed { rank, start: j.start });
+    }
     History {
-        printed: jobs
-            .iter()
-            .enumerate()
-            .map(|(rank, (p, ago))| (p.to_string(), Printed { rank, start: now - ago - 11_000.0 }))
-            .collect(),
+        printed,
         last: Some(LastJob {
-            path: jobs[0].0.into(),
+            path: frames.into(),
             status: "completed".into(),
-            end_time: now - jobs[0].1,
-            print_duration: 11_212.0,
+            end_time: now - 3_600.0,
+            print_duration: 13_585.0,
             filament_mm: 6_130.0,
             exists: true,
         }),
-        jobs: (0..40)
-            .map(|i| {
-                let (path, status) = match i % 7 {
-                    0 => ("Zero_two_diadem_ABS_3h10m.gcode", "completed"),
-                    1 => ("esp32_bmp280_case_ABS.gcode", "completed"),
-                    2 => ("headboard_pocket_shelf_ABS_x2.gcode", "cancelled"),
-                    3 => ("esp32_bmp280_case_ABS.gcode", "completed"),
-                    4 => ("Tampons Pads_ABS_11h45m.gcode", "completed"),
-                    5 => ("calibration/flow_cube_0.2.gcode", "error"),
-                    _ => ("Zero_two_diadem_ABS_3h10m.gcode", "completed"),
-                };
-                JobStat {
-                    path: path.into(),
-                    status: status.into(),
-                    start: now - i as f64 * 2.5 * 86400.0,
-                    print_duration: 4_000.0 + (i % 5) as f64 * 3_000.0,
-                    filament_mm: 6_000.0 + (i % 4) as f64 * 4_000.0,
-                    grams: Some(18.0 + (i % 4) as f64 * 12.0),
-                }
-            })
-            .collect(),
+        jobs,
     }
 }
 
@@ -220,7 +266,7 @@ pub fn meta(path: &str) -> FileMeta {
         path: path.into(),
         estimated_time: d.map(|d| d.estimate),
         filament_g: d.map(|d| d.grams),
-        layer_height: Some(0.2),
+        layer_height: Some(if path.starts_with("mini-frames") { 0.12 } else { 0.2 }),
         filament_type: Some("ABS".into()),
         thumb: thumb(path),
     }

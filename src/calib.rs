@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{Color, ComponentHandle, ModelRc, VecModel};
+use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::link::{CalInfo, Command};
 use crate::state::PrinterState;
@@ -22,7 +22,35 @@ struct State {
     lines: Vec<String>,
     timer: slint::Timer,
     ready: bool,
+    /// Step of the run on screen (see `steps_of`)
+    phase: usize,
+    /// Target of the run: the heater's temperature for PID and mesh
+    target: f64,
+    /// Heater being calibrated or warmed: (now, target)
+    heater: (f64, f64),
+    nozzle: (f64, f64),
+    bed: (f64, f64),
+    /// Mesh: probe points so far, and how many there are (from the last mesh)
+    probes: u32,
+    points: u32,
+    /// Shaper: last test frequency
+    freq: f64,
+    /// The finished run, kept on screen until closed: (result, failed)
+    result: Option<(String, bool)>,
 }
+
+/// The steps of each run.
+fn steps_of(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "pid-nozzle" | "pid-bed" => &["Нагрев", "Замеры колебаний температуры", "Результат"],
+        "mesh" => &["Нагрев стола", "Парковка", "Замеры стола", "Сохранение и перезапуск Klipper"],
+        "shaper" => &["Парковка", "Вибрации по оси X", "Вибрации по оси Y", "Расчёт шейперов"],
+        _ => &[],
+    }
+}
+
+/// QIDI's SHAPER_CALIBRATE sweeps this range on each axis.
+const SHAPER_FREQ: (f64, f64) = (20.0, 150.0);
 
 thread_local! {
     static S: RefCell<State> = RefCell::new(State::default());
@@ -84,6 +112,17 @@ fn start(ui: &MainWindow, kind: &str) {
         let mut s = s.borrow_mut();
         s.running = Some((kind.to_string(), Instant::now()));
         s.lines.clear();
+        s.phase = 0;
+        s.probes = 0;
+        s.freq = 0.0;
+        s.result = None;
+        s.target = match kind {
+            "pid-nozzle" => c.get_nozzle_target() as f64,
+            "pid-bed" | "mesh" => c.get_bed_target() as f64,
+            _ => 0.0,
+        };
+        let cells = c.get_mesh().row_count() as u32;
+        s.points = if cells > 0 { cells } else { 36 };
         let w = ui.as_weak();
         s.timer.start(slint::TimerMode::Repeated, Duration::from_secs(1), move || {
             if let Some(ui) = w.upgrade() {
@@ -94,6 +133,7 @@ fn start(ui: &MainWindow, kind: &str) {
     c.set_running(kind.into());
     c.set_status_error(false);
     show_running(ui);
+    crate::task::open(ui, view());
     send_cmd(Command::Script { tag: format!("cal:{kind}"), script });
 }
 
@@ -110,14 +150,87 @@ fn show_running(ui: &MainWindow) {
     });
     if let Some(t) = text {
         ui.global::<Calib>().set_status(t.into());
+        crate::task::show(ui, view());
     }
+}
+
+/// The run as the Task overlay shows it.
+fn view() -> crate::task::View {
+    use crate::task::{self, View};
+    S.with(|s| {
+        let s = s.borrow();
+        let kind = s.running.as_ref().map(|r| r.0.clone()).unwrap_or_default();
+        let since = s.running.as_ref().map(|r| r.1);
+        let names = steps_of(&kind);
+        let failed = matches!(s.result, Some((_, true)));
+        let phase = if s.result.is_some() && !failed { names.len() } else { s.phase };
+        let mut steps = task::staged(names, phase, failed);
+        let heating = |label: &str| format!("{label} до {:.0}°", s.target);
+        match kind.as_str() {
+            "pid-nozzle" | "pid-bed" => steps[0].text = heating("Нагрев"),
+            "mesh" => steps[0].text = heating("Нагрев стола"),
+            _ => {}
+        }
+        if let (Some(step), None) = (steps.get_mut(phase), &s.result) {
+            match (kind.as_str(), phase) {
+                ("pid-nozzle" | "pid-bed", 0) | ("mesh", 0) => {
+                    step.value = task::temps(s.heater.0, s.target);
+                    step.progress = Some((s.heater.0 / s.target.max(1.0)) as f32);
+                }
+                ("pid-nozzle" | "pid-bed", 1) => step.value = "обычно 3–6 мин".into(),
+                ("mesh", 2) => {
+                    step.value = format!("{} из {}", s.probes.min(s.points), s.points);
+                    step.progress = Some(s.probes as f32 / s.points.max(1) as f32);
+                }
+                ("shaper", 1 | 2) => {
+                    step.value = format!("{:.0} Гц", s.freq);
+                    step.progress = Some(((s.freq - SHAPER_FREQ.0) / (SHAPER_FREQ.1 - SHAPER_FREQ.0)) as f32);
+                }
+                _ => {}
+            }
+        }
+        let time = since.map(task::elapsed).unwrap_or_default();
+        let (hint, state) = match &s.result {
+            Some((text, true)) => (text.clone(), "failed"),
+            Some((text, false)) => (text.clone(), "done"),
+            None if kind == "shaper" => ("Ничего делать не нужно. Принтер будет громко вибрировать — это нормально.".into(), "running"),
+            None if kind == "mesh" => ("Ничего делать не нужно. Стол должен быть пустым; в конце Klipper перезапустится.".into(), "running"),
+            None => ("Ничего делать не нужно. Не открывайте дверцу: сквозняк портит замер.".into(), "running"),
+        };
+        View { title: label(&kind).to_string(), info: time, steps, hint, state }
+    })
 }
 
 /// A console line from Klipper.
 pub fn on_response(line: &str) {
     S.with(|s| {
         let mut s = s.borrow_mut();
-        if s.running.is_some() {
+        if let Some(kind) = s.running.as_ref().map(|r| r.0.clone()) {
+            match kind.as_str() {
+                "mesh" if line.contains("probe at ") => {
+                    s.probes += 1;
+                    s.phase = s.phase.max(2);
+                }
+                "mesh" if line.contains("Mesh Bed Leveling Complete") => s.phase = 3,
+                "shaper" => {
+                    let freq = line.split("Testing frequency ").nth(1).and_then(|r| r.split_whitespace().next()).and_then(|f| f.parse::<f64>().ok());
+                    if let Some(f) = freq {
+                        // a new sweep starts low again: the next axis
+                        if s.phase == 0 {
+                            s.phase = 1;
+                        } else if f + 5.0 < s.freq {
+                            s.phase = (s.phase + 1).min(2);
+                        }
+                        s.freq = f;
+                    } else if line.contains("Testing axis y") || line.contains("Recommended shaper_type_x") {
+                        s.phase = s.phase.max(2);
+                    } else if line.contains("Calculating the best input shaper") || (line.contains("Wait for calculations") && s.phase >= 2) {
+                        // the X data is processed between the sweeps too: only after Y it is the last step
+                        s.phase = 3;
+                    }
+                }
+                _ => {}
+            }
             s.lines.push(line.to_string());
             if s.lines.len() > 60 {
                 s.lines.remove(0);
@@ -157,7 +270,6 @@ pub fn on_script_done(ui: &MainWindow, tag: &str, error: Option<String>) {
     let kind = tag.trim_start_matches("cal:").to_string();
     let lines = S.with(|s| {
         let mut s = s.borrow_mut();
-        s.running = None;
         s.timer.stop();
         std::mem::take(&mut s.lines)
     });
@@ -187,12 +299,35 @@ pub fn on_script_done(ui: &MainWindow, tag: &str, error: Option<String>) {
         }
         _ => ("Сетка снята и сохранена".to_string(), false),
     };
-    c.set_status(text.into());
+    c.set_status(text.clone().into());
     c.set_status_error(err);
+    let shown = ui.global::<crate::Task>().get_active();
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.result = Some((text, err));
+        s.running = Some((kind.clone(), s.running.as_ref().map_or_else(Instant::now, |r| r.1)));
+    });
+    if shown {
+        crate::task::show(ui, view());
+    }
+    S.with(|s| s.borrow_mut().running = None);
     send_cmd(Command::QueryCalibration);
 }
 
 pub fn on_state(ui: &MainWindow, st: &PrinterState) {
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.nozzle = (st.nozzle.0 as f64, st.nozzle.1 as f64);
+        s.bed = (st.bed.0 as f64, st.bed.1 as f64);
+        let kind = s.running.as_ref().map(|r| r.0.clone()).unwrap_or_default();
+        s.heater = if kind == "pid-nozzle" { s.nozzle } else { s.bed };
+        let hot = s.heater.0 >= s.target - 1.0;
+        match kind.as_str() {
+            "pid-nozzle" | "pid-bed" if s.phase == 0 && hot => s.phase = 1,
+            "mesh" if s.phase == 0 && hot => s.phase = 1,
+            _ => {}
+        }
+    });
     let ready = st.ready();
     let was = S.with(|s| std::mem::replace(&mut s.borrow_mut().ready, ready));
     if ready && !was {
@@ -254,9 +389,56 @@ pub fn on_info(ui: &MainWindow, info: &CalInfo) {
     });
 }
 
+/// Snapshot mode: a run under way (mesh: point 14 of 36; shaper: Y axis at 85 Hz).
+pub fn demo(ui: &MainWindow, kind: &str) {
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.running = Instant::now().checked_sub(Duration::from_secs(150)).map(|t| (kind.to_string(), t));
+        s.target = 90.0;
+        s.bed = (90.0, 90.0);
+        s.points = 36;
+        match kind {
+            "mesh" => {
+                s.phase = 2;
+                s.probes = 14;
+            }
+            _ => {
+                s.phase = 2;
+                s.freq = 85.0;
+            }
+        }
+    });
+    crate::task::open(ui, view());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shaper_steps_follow_klipper_messages() {
+        // What RESHAPER_CALIBRATE FREQ_START=20 FREQ_END=150 prints, in order
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            s.running = Some(("shaper".into(), Instant::now()));
+            s.phase = 0;
+        });
+        let phase = || S.with(|s| s.borrow().phase);
+        on_response("// Testing axis x");
+        on_response("// Testing frequency 20 Hz");
+        assert_eq!(phase(), 1);
+        on_response("// Testing frequency 150 Hz");
+        on_response("// Wait for calculations..");
+        assert_eq!(phase(), 1);
+        on_response("// Testing axis y");
+        on_response("// Testing frequency 20 Hz");
+        assert_eq!(phase(), 2);
+        on_response("// Testing frequency 87 Hz");
+        assert_eq!(S.with(|s| s.borrow().freq), 87.0);
+        on_response("// Calculating the best input shaper parameters for x axis");
+        assert_eq!(phase(), 3);
+        S.with(|s| s.borrow_mut().running = None);
+    }
 
     #[test]
     fn reads_pid_and_shaper_results() {
