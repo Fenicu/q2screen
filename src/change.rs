@@ -101,10 +101,8 @@ thread_local! {
 /// Material list for the UI and what is in the printer now.
 pub fn init(ui: &MainWindow, loaded: Option<Material>) {
     let c = ui.global::<Change>();
-    let items: Vec<MaterialItem> = Material::ALL
-        .iter()
-        .map(|m| MaterialItem { name: m.name().into(), nozzle: m.nozzle() })
-        .collect();
+    let items: Vec<MaterialItem> =
+        Material::ALL.iter().map(|m| MaterialItem { name: m.name().into(), nozzle: m.nozzle() }).collect();
     c.set_materials(ModelRc::new(VecModel::from(items)));
     c.set_loaded_index(loaded.map_or(-1, Material::index));
 }
@@ -119,55 +117,67 @@ pub fn wire(ui: &MainWindow, send: Rc<dyn Fn(Command)>) {
         }
     });
     let w = ui.as_weak();
-    c.on_removed(move || act(&w, |ui, s| {
-        if s.step == Step::Remove {
-            enter(s, Step::Insert);
-            show(ui, s);
-        }
-    }));
+    c.on_removed(move || {
+        act(&w, |ui, s| {
+            if s.step == Step::Remove {
+                enter(s, Step::Insert);
+                show(ui, s);
+            }
+        })
+    });
     let w = ui.as_weak();
-    c.on_load_now(move || act(&w, |ui, s| {
-        if s.step == Step::Insert && s.running.is_none() {
-            start_load(ui, s);
-        }
-    }));
+    c.on_load_now(move || {
+        act(&w, |ui, s| {
+            if s.step == Step::Insert && s.running.is_none() {
+                start_load(ui, s);
+            }
+        })
+    });
     let w = ui.as_weak();
-    c.on_more(move || act(&w, |ui, s| {
-        if s.step == Step::Check && s.running.is_none() {
-            s.heater_off = false;
-            enter(s, Step::Loading);
-            let script = format!("MOVE_TO_TRASH\nM83\nM109 S{}\nG1 E30 F300\nM400", s.purge);
-            run(s, "more", script);
-            show(ui, s);
-        }
-    }));
+    c.on_more(move || {
+        act(&w, |ui, s| {
+            if s.step == Step::Check && s.running.is_none() {
+                s.heater_off = false;
+                enter(s, Step::Loading);
+                let script = format!("MOVE_TO_TRASH\nM83\nM109 S{}\nG1 E30 F300\nM400", s.purge);
+                run(s, "more", script);
+                show(ui, s);
+            }
+        })
+    });
     let w = ui.as_weak();
-    c.on_finish(move || act(&w, |ui, s| {
-        if s.step == Step::Check && s.running.is_none() {
-            enter(s, Step::Finishing);
-            run(s, "finish", format!("M83\nG1 E-2 F1800\nM104 S0\n{WIPE}\nM400"));
-            show(ui, s);
-        }
-    }));
+    c.on_finish(move || {
+        act(&w, |ui, s| {
+            if s.step == Step::Check && s.running.is_none() {
+                enter(s, Step::Finishing);
+                run(s, "finish", format!("M83\nG1 E-2 F1800\nM104 S0\n{WIPE}\nM400"));
+                show(ui, s);
+            }
+        })
+    });
     let w = ui.as_weak();
-    c.on_skip_load(move || act(&w, |ui, s| {
-        if s.step == Step::Insert && s.running.is_none() {
-            gcode(s, "M104 S0");
-            close(ui, s);
-            ui.global::<Printer>().set_toast("Экструдер пуст, нагрев выключен".into());
-        }
-    }));
+    c.on_skip_load(move || {
+        act(&w, |ui, s| {
+            if s.step == Step::Insert && s.running.is_none() {
+                gcode(s, "M104 S0");
+                close(ui, s);
+                ui.global::<Printer>().set_toast("Экструдер пуст, нагрев выключен".into());
+            }
+        })
+    });
     let w = ui.as_weak();
-    c.on_cancel(move || act(&w, |ui, s| {
-        if s.running.is_some() {
-            // A running macro can't be stopped short of an emergency stop: finish it first
-            s.cancel = true;
-            show(ui, s);
-        } else {
-            gcode(s, "M104 S0");
-            close(ui, s);
-        }
-    }));
+    c.on_cancel(move || {
+        act(&w, |ui, s| {
+            if s.running.is_some() {
+                // A running macro can't be stopped short of an emergency stop: finish it first
+                s.cancel = true;
+                show(ui, s);
+            } else {
+                gcode(s, "M104 S0");
+                close(ui, s);
+            }
+        })
+    });
 }
 
 fn act(w: &slint::Weak<MainWindow>, f: impl FnOnce(&MainWindow, &mut State)) {
@@ -327,7 +337,7 @@ fn close(ui: &MainWindow, s: &mut State) {
 fn run(s: &mut State, tag: &'static str, script: String) {
     s.running = Some(tag);
     if let Some(send) = &s.send {
-        send(Command::Script { tag: tag.into(), script });
+        send(Command::Script { tag: crate::link::ScriptTag::Change(tag), script });
     }
 }
 
@@ -353,7 +363,9 @@ fn text(s: &State) -> String {
             s.old.map_or(s.purge, Material::nozzle)
         ),
         Step::Remove => "Вытащите остаток старого прутка из экструдера.".into(),
-        Step::Insert => format!("Вставьте пруток {new} в экструдер и протолкните до шестерёнок: загрузка начнётся сама."),
+        Step::Insert => {
+            format!("Вставьте пруток {new} в экструдер и протолкните до шестерёнок: загрузка начнётся сама.")
+        }
         Step::Loading if s.running == Some("more") => "Выдавливаю ещё 30 мм.".into(),
         Step::Loading => format!("Загружаю и прочищаю сопло: 80 мм при {}°.", s.purge),
         Step::Check => format!("Из сопла идёт чистый {new}? Если видна старая пластмасса, выдавите ещё."),
@@ -370,10 +382,13 @@ fn show(ui: &MainWindow, s: &State) {
     c.set_cancelling(s.cancel);
     c.set_heater_off(s.heater_off);
     c.set_unload_skipped(s.old.is_none());
-    c.set_title(match s.old {
-        Some(o) => format!("{} → {}", o.name(), s.new.name()),
-        None => format!("Загрузка {}", s.new.name()),
-    }.into());
+    c.set_title(
+        match s.old {
+            Some(o) => format!("{} → {}", o.name(), s.new.name()),
+            None => format!("Загрузка {}", s.new.name()),
+        }
+        .into(),
+    );
 }
 
 /// `--snapshot --change STEP`: show one step of an ABS → PLA change.
@@ -409,7 +424,9 @@ mod tests {
 
     #[test]
     fn steps_round_trip() {
-        for st in [Step::Unloading, Step::Remove, Step::Insert, Step::Loading, Step::Check, Step::Finishing, Step::Failed] {
+        for st in
+            [Step::Unloading, Step::Remove, Step::Insert, Step::Loading, Step::Check, Step::Finishing, Step::Failed]
+        {
             assert_eq!(Step::parse(st.as_str()), st);
         }
         assert_eq!(Step::parse("setup"), Step::Closed);
@@ -453,7 +470,7 @@ mod flow_tests {
     /// The last command, as text: a script's G-code, or plain G-code.
     fn last(sent: &Sent) -> String {
         match sent.borrow().last() {
-            Some(Command::Script { tag, script }) => format!("{tag}: {script}"),
+            Some(Command::Script { tag: crate::link::ScriptTag::Change(tag), script }) => format!("{tag}: {script}"),
             Some(Command::Gcode(g)) => format!("gcode: {g}"),
             other => format!("{other:?}"),
         }

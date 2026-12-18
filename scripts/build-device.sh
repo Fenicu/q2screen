@@ -12,6 +12,6 @@ docker run --rm \
   -v "$PWD:/work" -w /work \
   -e CARGO_HOME=/work/.cargo-docker \
   "$IMAGE" \
-  cargo build --release --target aarch64-unknown-linux-gnu --no-default-features --features device "$@"
+  cargo build --locked --release --target aarch64-unknown-linux-gnu --no-default-features --features device "$@"
 
 ls -la target/aarch64-unknown-linux-gnu/release/q2screen

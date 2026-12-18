@@ -5,7 +5,7 @@ import { Btn, Card, Choice, Bar } from "widgets.slint";
 // Filament drying in the chamber (src/dryer.rs). The spool stands on the bed; chamber and bed
 // heat to the same temperature (the Q2's chamber heater stops at 65 °C).
 export component DryerPage inherits HorizontalLayout {
-    property <bool> free: !Printer.job-running;
+    property <bool> free: Printer.can-start && Printer.dryer-available;
 
     spacing: 6px;
 
@@ -149,7 +149,7 @@ export component DryerPage inherits HorizontalLayout {
                 color: Theme.muted;
                 font-size: 11px;
             }
-            if !root.free: Text {
+            if Printer.job-running: Text {
                 text: "Во время печати недоступно";
                 color: Theme.warn;
                 font-size: 11px;
@@ -168,6 +168,7 @@ export component DryerPage inherits HorizontalLayout {
             if Dryer.active: Btn {
                 height: 40px;
                 text: "Остановить";
+                enabled: Printer.can-control && !Dryer.pending;
                 text-size: 15px;
                 base: Theme.danger;
                 clicked => {

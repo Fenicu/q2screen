@@ -65,7 +65,11 @@ fn below(heater: (f64, f64), margin: f64) -> bool {
 /// "Нагрев стола 72° → 90°", "Замер стола · точка 14", …
 fn stage(st: &PrinterState, probes: u32, meshed: bool) -> String {
     let t = |h: (f64, f64)| format!("{:.0}° → {:.0}°", h.0, h.1);
-    let (nozzle, bed, chamber) = ((st.nozzle.0 as f64, st.nozzle.1 as f64), (st.bed.0 as f64, st.bed.1 as f64), (st.chamber.0 as f64, st.chamber.1 as f64));
+    let (nozzle, bed, chamber) = (
+        (st.nozzle.0 as f64, st.nozzle.1 as f64),
+        (st.bed.0 as f64, st.bed.1 as f64),
+        (st.chamber.0 as f64, st.chamber.1 as f64),
+    );
     if probes > 0 && !meshed {
         return format!("Замер стола · точка {probes}");
     }

@@ -32,6 +32,7 @@ pub struct PrinterState {
     pub print_duration: f64,
     pub nozzle: (f32, f32),
     pub bed: (f32, f32),
+    pub dryer_targets_known: bool,
     pub chamber: (f32, f32),
     pub z_offset: f64,
     pub homed: String,
@@ -65,7 +66,9 @@ impl PrinterState {
     /// Build a snapshot from the merged `printer.objects` status.
     pub fn from_status(status: &Map<String, Value>, klippy_state: &str) -> Self {
         let obj = |name: &str| status.get(name).and_then(Value::as_object);
-        let f = |o: Option<&Map<String, Value>>, key: &str| o.and_then(|o| o.get(key)).and_then(Value::as_f64).unwrap_or(0.0);
+        let f = |o: Option<&Map<String, Value>>, key: &str| {
+            o.and_then(|o| o.get(key)).and_then(Value::as_f64).unwrap_or(0.0)
+        };
         let s = |o: Option<&Map<String, Value>>, key: &str| {
             o.and_then(|o| o.get(key)).and_then(Value::as_str).unwrap_or("").to_string()
         };
@@ -99,6 +102,9 @@ impl PrinterState {
         let wh_state = s(webhooks, "state");
         Self {
             connected: true,
+            dryer_targets_known: ["heater_bed", "heater_generic chamber"]
+                .iter()
+                .all(|name| obj(name).and_then(|o| o.get("target")).is_some_and(Value::is_number)),
             klippy_state: if wh_state.is_empty() { klippy_state.to_string() } else { wh_state },
             klippy_message: s(webhooks, "state_message"),
             print_state: s(ps, "state"),
@@ -123,8 +129,12 @@ impl PrinterState {
                 arr(th, "axis_maximum", 1).filter(|v| *v > 0.0).unwrap_or(270.0),
             ),
             light: f(obj("output_pin caselight"), "value") > 0.0,
-            fans: ["fan_generic cooling_fan", "fan_generic auxiliary_cooling_fan", "fan_generic chamber_circulation_fan"]
-                .map(|n| f(obj(n), "speed") as f32),
+            fans: [
+                "fan_generic cooling_fan",
+                "fan_generic auxiliary_cooling_fan",
+                "fan_generic chamber_circulation_fan",
+            ]
+            .map(|n| f(obj(n), "speed") as f32),
             speed_factor: Some(f(gm, "speed_factor")).filter(|v| *v > 0.0).unwrap_or(1.0),
             extrude_factor: Some(f(gm, "extrude_factor")).filter(|v| *v > 0.0).unwrap_or(1.0),
             filament_detected: obj("filament_switch_sensor filament_switch_sensor")
@@ -154,14 +164,17 @@ impl PrinterState {
         }
         let time = format_duration(self.print_duration);
         match self.print_state.as_str() {
-            "complete" => Some((
-                "complete",
-                format!("Готово за {time} · пластика {:.1} м", self.filament_used / 1000.0),
-            )),
+            "complete" => {
+                Some(("complete", format!("Готово за {time} · пластика {:.1} м", self.filament_used / 1000.0)))
+            }
             "cancelled" => Some(("cancelled", format!("Печать отменена через {time}"))),
             "error" => Some((
                 "error",
-                if self.message.is_empty() { "Печать прервана ошибкой".into() } else { format!("Ошибка: {}", self.message) },
+                if self.message.is_empty() {
+                    "Печать прервана ошибкой".into()
+                } else {
+                    format!("Ошибка: {}", self.message)
+                },
             )),
             _ => None,
         }
@@ -243,7 +256,8 @@ pub fn object_title(name: &str) -> String {
 
 /// Klipper's shutdown text is long; keep the first lines, without the "!! " prefixes.
 fn klippy_message(msg: &str) -> String {
-    let text: Vec<&str> = msg.lines().map(|l| l.trim_start_matches("!! ").trim()).filter(|l| !l.is_empty()).take(6).collect();
+    let text: Vec<&str> =
+        msg.lines().map(|l| l.trim_start_matches("!! ").trim()).filter(|l| !l.is_empty()).take(6).collect();
     let mut t = text.join("\n");
     if t.chars().count() > 400 {
         t = t.chars().take(400).collect::<String>() + "…";
@@ -265,7 +279,8 @@ pub fn clock_after(secs: f64) -> String {
     let (Some(a), Some(b)) = (local_tm(now), local_tm(then)) else { return String::new() };
     let hm = format!("{:02}:{:02}", b.tm_hour, b.tm_min);
     // Days between the two local dates (noon of each, so DST shifts don't matter)
-    let noon = |t: libc::time_t, tm: &libc::tm| t - (tm.tm_hour as libc::time_t - 12) * 3600 - tm.tm_min as libc::time_t * 60;
+    let noon =
+        |t: libc::time_t, tm: &libc::tm| t - (tm.tm_hour as libc::time_t - 12) * 3600 - tm.tm_min as libc::time_t * 60;
     let days = ((noon(then, &b) - noon(now, &a)) as f64 / 86400.0).round() as i64;
     match days {
         0 => hm,
@@ -282,7 +297,7 @@ pub fn format_duration(secs: f64) -> String {
 
 thread_local! {
     /// What the UI last showed, to touch models and thumbnails only when something changed.
-    static LAST: RefCell<(Vec<PrintObject>, String, String)> = RefCell::new((Vec::new(), String::new(), String::new()));
+    static LAST: RefCell<(Vec<PrintObject>, String, String)> = const { RefCell::new((Vec::new(), String::new(), String::new())) };
 }
 
 /// Push a snapshot into the UI. Must run on the Slint event loop thread.
@@ -291,6 +306,7 @@ pub fn apply(ui: &MainWindow, st: &PrinterState) -> bool {
     let p = ui.global::<Printer>();
     let (headline, kind) = st.headline();
     p.set_connected(st.connected);
+    p.set_dryer_available(st.dryer_targets_known);
     p.set_state_text(headline.into());
     p.set_state_kind(kind.into());
     p.set_klippy_text(if st.connected { st.klippy_state.clone().into() } else { "нет связи".into() });
@@ -380,7 +396,8 @@ pub fn apply(ui: &MainWindow, st: &PrinterState) -> bool {
             p.set_job_has_thumb(false);
             last.1 = st.filename.clone();
         }
-        let wake = last.2 != kind && !last.2.is_empty() && matches!(kind, "complete" | "error" | "paused" | "cancelled");
+        let wake =
+            last.2 != kind && !last.2.is_empty() && matches!(kind, "complete" | "error" | "paused" | "cancelled");
         last.2 = kind.to_string();
         wake
     })

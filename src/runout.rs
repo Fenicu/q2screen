@@ -17,7 +17,6 @@ use crate::state::PrinterState;
 use crate::task::{self, Step};
 use crate::{MainWindow, Runout};
 
-pub const TAG: &str = "runout:";
 /// How long the new strand must stay in the sensor before loading starts.
 const SETTLE: Duration = Duration::from_secs(2);
 /// G1 E10 F300, E-15, a pause, E-60 F1200
@@ -87,42 +86,57 @@ pub fn wire(ui: &MainWindow, send: Rc<dyn Fn(Command)>) {
     S.with(|s| s.borrow_mut().send = Some(send));
     let r = ui.global::<Runout>();
     let w = ui.as_weak();
-    r.on_unload(move || act(&w, |_, s| {
-        if s.step == Stage::Unload && s.running.is_none() {
-            let t = s.temp;
-            run(s, "unload", format!("MOVE_TO_TRASH\nM109 S{t}\nM83\nG1 E10 F300\nG1 E-15 F2400\nG4 P1500\nG1 E-60 F1200\nM400"));
-        }
-    }));
-    let w = ui.as_weak();
-    r.on_skip_unload(move || act(&w, |_, s| {
-        if s.step == Stage::Unload && s.running.is_none() {
-            s.step = Stage::Insert;
-            s.error = None;
-        }
-    }));
-    let w = ui.as_weak();
-    r.on_load(move || act(&w, |_, s| {
-        if s.step == Stage::Insert && s.running.is_none() && s.sensor {
-            load(s);
-        }
-    }));
-    let w = ui.as_weak();
-    r.on_more(move || act(&w, |_, s| {
-        if s.step == Stage::Check && s.running.is_none() {
-            let t = s.temp;
-            s.purges += 1;
-            run(s, "more", format!("MOVE_TO_TRASH\nM109 S{t}\nM83\nG1 E30 F300\nG1 E-2 F1800\nM400"));
-        }
-    }));
-    let w = ui.as_weak();
-    r.on_resume(move || act(&w, |_, s| {
-        if s.step == Stage::Check && s.running.is_none() {
-            s.step = Stage::Resume;
-            if let Some(send) = &s.send {
-                send(Command::Resume);
+    r.on_unload(move || {
+        act(&w, |_, s| {
+            if s.step == Stage::Unload && s.running.is_none() {
+                let t = s.temp;
+                run(
+                    s,
+                    "unload",
+                    format!("MOVE_TO_TRASH\nM109 S{t}\nM83\nG1 E10 F300\nG1 E-15 F2400\nG4 P1500\nG1 E-60 F1200\nM400"),
+                );
             }
-        }
-    }));
+        })
+    });
+    let w = ui.as_weak();
+    r.on_skip_unload(move || {
+        act(&w, |_, s| {
+            if s.step == Stage::Unload && s.running.is_none() {
+                s.step = Stage::Insert;
+                s.error = None;
+            }
+        })
+    });
+    let w = ui.as_weak();
+    r.on_load(move || {
+        act(&w, |_, s| {
+            if s.step == Stage::Insert && s.running.is_none() && s.sensor {
+                load(s);
+            }
+        })
+    });
+    let w = ui.as_weak();
+    r.on_more(move || {
+        act(&w, |_, s| {
+            if s.step == Stage::Check && s.running.is_none() {
+                let t = s.temp;
+                s.purges += 1;
+                run(s, "more", format!("MOVE_TO_TRASH\nM109 S{t}\nM83\nG1 E30 F300\nG1 E-2 F1800\nM400"));
+            }
+        })
+    });
+    let w = ui.as_weak();
+    r.on_resume(move || {
+        act(&w, |_, s| {
+            if s.step == Stage::Check && s.running.is_none() && s.sensor {
+                s.error = None;
+                s.step = Stage::Resume;
+                if let Some(send) = &s.send {
+                    send(Command::Resume);
+                }
+            }
+        })
+    });
 }
 
 fn run(s: &mut State, what: &'static str, script: String) {
@@ -130,7 +144,7 @@ fn run(s: &mut State, what: &'static str, script: String) {
     s.running = Some((what, Instant::now()));
     s.heat_from = s.nozzle.0;
     if let Some(send) = &s.send {
-        send(Command::Script { tag: format!("{TAG}{what}"), script });
+        send(Command::Script { tag: crate::link::ScriptTag::Runout(what), script });
     }
 }
 
@@ -146,7 +160,11 @@ pub fn on_state(ui: &MainWindow, st: &PrinterState) {
         s.nozzle = (st.nozzle.0 as f64, st.nozzle.1 as f64);
         let was = (s.active, s.step, s.sensor);
         s.sensor = st.filament_detected;
-        if !s.active {
+        if !st.ready() || st.print_state != "paused" {
+            s.active = false;
+            s.running = None;
+            s.timer.stop();
+        } else if !s.active {
             if st.runout() {
                 let send = s.send.take();
                 *s = State { send, active: true, nozzle: s.nozzle, sensor: false, ..State::default() };
@@ -158,11 +176,7 @@ pub fn on_state(ui: &MainWindow, st: &PrinterState) {
                     }
                 });
             }
-        } else if st.print_state != "paused" && s.running.is_none() {
-            // Resumed (or cancelled, or the printer went away): the print takes over
-            s.active = false;
-            s.timer.stop();
-        } else {
+        } else if s.error.is_none() {
             if s.step == Stage::Unload && s.running.is_none() && s.sensor {
                 // A strand in the sensor while unloading waits: the leftover is out and the
                 // new one is in already
@@ -183,11 +197,30 @@ pub fn on_state(ui: &MainWindow, st: &PrinterState) {
     }
 }
 
+pub fn resume_failed(ui: &MainWindow, message: &str) -> bool {
+    let handled = S.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.active || s.step != Stage::Resume {
+            return false;
+        }
+        s.step = Stage::Check;
+        s.error = Some(message.into());
+        true
+    });
+    if handled {
+        show(ui);
+    }
+    handled
+}
+
 pub fn on_script_done(ui: &MainWindow, tag: &str, error: Option<String>) {
     S.with(|s| {
         let mut s = s.borrow_mut();
+        let what = tag;
+        if s.running.map(|r| r.0) != Some(what) {
+            return;
+        }
         s.running = None;
-        let what = tag.trim_start_matches(TAG);
         if let Some(e) = error {
             s.error = Some(e);
             if what == "load" {
@@ -235,6 +268,7 @@ fn show(ui: &MainWindow) {
         let s = s.borrow_mut();
         r.set_active(s.active);
         if !s.active {
+            r.set_busy(false);
             return;
         }
         let names = ["Выгрузка остатка", "Вставьте новый пруток", "Загрузка и прочистка", "Проверьте, что цвет чистый", "Продолжение печати"];
@@ -335,16 +369,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn new_strand_while_waiting_to_unload_goes_on_to_loading() {
-        let mut s = State { active: true, sensor: true, ..State::default() };
-        // what on_state does with a strand in the sensor at the unload step
-        if s.step == Stage::Unload && s.running.is_none() && s.sensor {
-            s.step = Stage::Insert;
+    fn failed_load_never_repeats_until_requested() {
+        let (ui, mut rx) = crate::flow_tests::setup();
+        let mut st = crate::mock::state("runout");
+        on_state(&ui, &st);
+        st.filament_detected = true;
+        on_state(&ui, &st);
+        S.with(|s| s.borrow_mut().inserted = Instant::now().checked_sub(SETTLE));
+        on_state(&ui, &st);
+        on_script_done(&ui, "load", Some("failed".into()));
+        on_state(&ui, &st);
+        S.with(|s| s.borrow_mut().inserted = Instant::now().checked_sub(SETTLE));
+        on_state(&ui, &st);
+        assert_eq!(ui.global::<Runout>().get_step(), "insert");
+        let mut count = 0;
+        while let Ok(cmd) = rx.try_recv() {
+            if matches!(cmd, Command::Script { .. }) {
+                count += 1;
+            }
         }
-        assert_eq!(s.step, Stage::Insert);
-        s.inserted = Instant::now().checked_sub(SETTLE);
-        assert!(s.inserted.unwrap().elapsed() >= SETTLE);
-        load(&mut s);
-        assert_eq!((s.step, s.running.map(|r| r.0)), (Stage::Load, Some("load")));
+        assert_eq!(count, 1);
+        ui.global::<Runout>().invoke_load();
+        assert!(matches!(rx.try_recv(), Ok(Command::Script { .. })));
     }
 }

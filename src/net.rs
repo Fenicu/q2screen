@@ -14,8 +14,12 @@ use serde_json::Value;
 
 use crate::link::{OnUpdate, Update};
 
-const WLAN: &str = "wlan0";
-const ETH: &str = "eth0";
+fn wlan() -> String {
+    std::env::var("Q2SCREEN_WIFI").unwrap_or_else(|_| "wlan0".into())
+}
+fn ethernet() -> String {
+    std::env::var("Q2SCREEN_ETH").unwrap_or_else(|_| "eth0".into())
+}
 const WPA_DIR: &str = "/run/wpa_supplicant";
 
 #[derive(Debug, Clone, Default)]
@@ -53,7 +57,10 @@ pub enum NetCommand {
     Refresh,
     Scan,
     /// Empty psk: use the saved network with this SSID, or connect to an open one.
-    Connect { ssid: String, psk: String },
+    Connect {
+        ssid: String,
+        psk: String,
+    },
     Forget(String),
 }
 
@@ -112,15 +119,15 @@ impl Local {
 
     fn info(&self) -> NetInfo {
         let mut info = NetInfo { available: true, scanning: self.scanning, ..Default::default() };
-        info.eth = iface(ETH);
-        info.wifi = iface(WLAN);
+        info.eth = iface(&ethernet());
+        info.wifi = iface(&wlan());
         let mut saved = Vec::new();
-        match Wpa::open(WLAN) {
+        match Wpa::open(&wlan()) {
             Ok(w) => {
-                if let Ok(st) = w.cmd("STATUS") {
-                    if kv(&st, "wpa_state").as_deref() == Some("COMPLETED") {
-                        info.ssid = kv(&st, "ssid").map(|s| unescape(&s)).unwrap_or_default();
-                    }
+                if let Ok(st) = w.cmd("STATUS")
+                    && kv(&st, "wpa_state").as_deref() == Some("COMPLETED")
+                {
+                    info.ssid = kv(&st, "ssid").map(|s| unescape(&s)).unwrap_or_default();
                 }
                 if !info.ssid.is_empty() {
                     info.signal = w.cmd("SIGNAL_POLL").ok().and_then(|s| kv(&s, "RSSI")).and_then(|v| v.parse().ok());
@@ -164,7 +171,7 @@ impl Local {
         self.scanning = true;
         self.publish();
         let result = (|| -> Result<Vec<(String, i32, bool)>, String> {
-            let w = Wpa::open(WLAN).map_err(|e| e.to_string())?;
+            let w = Wpa::open(&wlan()).map_err(|e| e.to_string())?;
             let r = w.cmd("SCAN").map_err(|e| e.to_string())?;
             if r.trim() != "OK" && !r.contains("FAIL-BUSY") {
                 return Err(r.trim().to_string());
@@ -184,7 +191,7 @@ impl Local {
     fn connect(&mut self, ssid: &str, psk: &str) {
         self.toast(format!("Подключение к «{ssid}»…"));
         let result = (|| -> Result<bool, String> {
-            let w = Wpa::open(WLAN).map_err(|e| e.to_string())?;
+            let w = Wpa::open(&wlan()).map_err(|e| e.to_string())?;
             let list = w.cmd("LIST_NETWORKS").map_err(|e| e.to_string())?;
             let existing = parse_list(&list).into_iter().find(|(_, s)| s == ssid).map(|(id, _)| id);
             let (id, created) = match existing {
@@ -241,7 +248,7 @@ impl Local {
 
     fn forget(&mut self, ssid: &str) {
         let result = (|| -> Result<(), String> {
-            let w = Wpa::open(WLAN).map_err(|e| e.to_string())?;
+            let w = Wpa::open(&wlan()).map_err(|e| e.to_string())?;
             let list = w.cmd("LIST_NETWORKS").map_err(|e| e.to_string())?;
             for (id, s) in parse_list(&list) {
                 if s == ssid {
@@ -267,7 +274,8 @@ struct Wpa {
 impl Wpa {
     fn open(iface: &str) -> std::io::Result<Self> {
         static N: AtomicU32 = AtomicU32::new(0);
-        let local = PathBuf::from(format!("/tmp/q2screen-wpa-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let local =
+            PathBuf::from(format!("/tmp/q2screen-wpa-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_file(&local);
         let w = Self { sock: UnixDatagram::bind(&local)?, local };
         w.sock.connect(format!("{WPA_DIR}/{iface}"))?;
@@ -354,7 +362,7 @@ fn parse_scan(text: &str) -> Vec<(String, i32, bool)> {
             None => out.push((ssid, signal, secured)),
         }
     }
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|a| std::cmp::Reverse(a.1));
     out
 }
 

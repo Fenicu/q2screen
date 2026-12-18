@@ -3,6 +3,8 @@ mod calib;
 mod change;
 mod display;
 mod dryer;
+#[cfg(test)]
+mod flow_tests;
 mod link;
 mod lock;
 mod material;
@@ -31,12 +33,14 @@ const DEFAULT_URL: &str = "ws://127.0.0.1:7125/websocket";
 const USAGE: &str = "\
 q2screen [options]
   --moonraker URL     Moonraker websocket (default ws://127.0.0.1:7125/websocket, env Q2SCREEN_MOONRAKER)
+  --view-only         force read-only mode, including on the printer
+  --version           show version and exit
   --allow-control     send commands even when Moonraker is not on this machine
   --mock SCENARIO     demo printer and network: printing | paused | runout | complete | idle | shutdown | offline
   --net MODE          network page: local (wpa_supplicant on this machine) | mock | none
   --settings FILE     screen settings (default ~/.config/q2screen/settings.json)
   --snapshot FILE     render one 480x272 frame to a PNG and exit
-    --page N          0 status, 1 files, 2 filament, 3 motion, 4 fans, 5 network, 6 system, 7 objects, 8 tune
+    --page N          0 status, 1 files, 2 filament, 3 motion, 4 fans, 5 network, 6 system, 7 objects, 8 tune, 9 dryer, 10 calibration, 11 stats
     --select PATH     open this file's card on the files page
     --confirm KIND    cancel | estop | fw | klipper | exclude:NAME | forget:SSID | reprint:FILE
     --wifi SSID       show the password keyboard for this network
@@ -51,6 +55,7 @@ q2screen [options]
 
 pub struct Options {
     pub url: String,
+    pub view_only: bool,
     pub allow_control: bool,
     pub mock: Option<String>,
     pub net: Option<String>,
@@ -76,6 +81,7 @@ impl Options {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let mut o = Options {
             url: std::env::var("Q2SCREEN_MOONRAKER").unwrap_or_else(|_| DEFAULT_URL.into()),
+            view_only: false,
             allow_control: false,
             mock: None,
             net: None,
@@ -99,6 +105,7 @@ impl Options {
             let mut val = || it.next().ok_or_else(|| anyhow::anyhow!("{a} needs a value\n\n{USAGE}"));
             match a.as_str() {
                 "--moonraker" => o.url = val()?,
+                "--view-only" => o.view_only = true,
                 "--allow-control" => o.allow_control = true,
                 "--mock" => o.mock = Some(val()?),
                 "--net" => o.net = Some(val()?),
@@ -116,6 +123,10 @@ impl Options {
                 "--lock" => o.lock = true,
                 "--dry" => o.dry = true,
                 "--demo" => o.demo = Some(val()?),
+                "--version" => {
+                    println!("q2screen {}", env!("CARGO_PKG_VERSION"));
+                    std::process::exit(0);
+                }
                 "-h" | "--help" => {
                     println!("{USAGE}");
                     std::process::exit(0);
@@ -127,13 +138,15 @@ impl Options {
     }
 
     fn local(&self) -> bool {
-        ["ws://127.0.0.1", "ws://localhost", "ws://[::1]"].iter().any(|p| self.url.starts_with(p))
+        self.url.parse::<tokio_tungstenite::tungstenite::http::Uri>().ok().is_some_and(|uri| {
+            uri.scheme_str() == Some("ws") && matches!(uri.host(), Some("127.0.0.1" | "localhost" | "[::1]"))
+        })
     }
 
     /// Commands go out only on the printer itself (Moonraker on localhost),
     /// with `--allow-control`, or to the demo printer.
     pub fn control_enabled(&self) -> bool {
-        self.allow_control || self.local() || self.mock.is_some()
+        !self.view_only && (self.allow_control || self.local() || self.mock.is_some())
     }
 
     pub fn net_unavailable_text(&self) -> String {
@@ -141,6 +154,9 @@ impl Options {
     }
 
     fn net_mode(&self) -> net::NetMode {
+        if self.view_only {
+            return net::NetMode::Unavailable("Только просмотр".into());
+        }
         match self.net.as_deref() {
             Some("local") => net::NetMode::Local,
             Some("mock") => net::NetMode::Mock,
@@ -163,7 +179,13 @@ fn main() -> anyhow::Result<()> {
     let ui = MainWindow::new()?;
     // Real backlight and raw touch watching only on the printer build.
     let backlight = if cfg!(feature = "device") { display::Backlight::detect() } else { None };
-    let disp = display::Display::new(&ui, backlight, opts.settings.clone().or_else(settings::default_path));
+    let disp = display::Display::new(
+        &ui,
+        backlight,
+        opts.settings.clone().or_else(|| {
+            (opts.mock.is_none() && !opts.view_only && opts.local()).then(settings::default_path).flatten()
+        }),
+    );
     let calibration = disp.touch_calibration();
     bridge::init(&ui, Some(disp));
     ui.global::<Printer>().set_control_enabled(opts.control_enabled());
@@ -177,13 +199,12 @@ fn main() -> anyhow::Result<()> {
             }
         });
     });
-    let tx = match &opts.mock {
+    match &opts.mock {
         Some(scenario) => mock::spawn(scenario.clone(), on_update.clone()),
         None => moonraker::spawn(opts.url.clone(), opts.control_enabled(), on_update.clone()),
     };
     let net = net::spawn(opts.net_mode(), on_update);
-    let _ = tx.send(link::Command::ListFiles);
-    bridge::wire(&ui, tx, net);
+    bridge::wire(&ui, net);
 
     // On the printer q2screen reads the touchscreen itself (see touch.rs).
     if cfg!(feature = "device") {
@@ -203,7 +224,7 @@ fn main() -> anyhow::Result<()> {
                     }),
                 );
             }
-            None => log::error!("no touchscreen under /dev/input/by-path"),
+            None => anyhow::bail!("no touchscreen under /dev/input/by-path"),
         }
     }
 

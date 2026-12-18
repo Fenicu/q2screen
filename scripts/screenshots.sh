@@ -1,12 +1,13 @@
 #!/bin/sh
 # Re-render every screenshot of the README (docs/screenshots) with the demo printer.
 # Usage: ./scripts/screenshots.sh   (builds the release binary first)
-set -e
+set -eu
 cd "$(dirname "$0")/.."
-cargo build --release --quiet
-B=./target/release/q2screen
-D=docs/screenshots
-shot() { name=$1; shift; "$B" "$@" --snapshot "$D/$name.png" >/dev/null 2>&1 || echo "failed: $name"; }
+if [ -z "${Q2_DESKTOP:-}" ]; then cargo build --release --locked --quiet; fi
+B=${Q2_DESKTOP:-./target/release/q2screen}
+D=${Q2_SHOTS:-docs/screenshots}
+mkdir -p "$D"
+shot() { name=$1; shift; "$B" "$@" --snapshot "$D/$name.png" >/dev/null; }
 
 shot status-idle      --mock idle --page 0
 shot status-printing  --mock printing --page 0
@@ -36,5 +37,7 @@ shot stats            --mock idle --page 11
 shot runout           --mock runout --demo runout-insert
 shot runout-load      --mock runout --demo runout-load
 shot klipper-error    --mock shutdown --page 0
+shot readonly         --mock printing --view-only
+shot confirm          --mock complete --confirm reprint:mini-frames-x12_ABS_3h46m.gcode
 shot lock             --mock printing --lock
 echo "screenshots in $D"

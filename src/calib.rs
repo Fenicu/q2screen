@@ -79,6 +79,9 @@ pub fn wire(ui: &MainWindow, send: Rc<dyn Fn(Command)>) {
     let w = ui.as_weak();
     c.on_save(move || {
         if let Some(ui) = w.upgrade() {
+            if !ui.global::<Printer>().get_can_start() {
+                return;
+            }
             let c = ui.global::<Calib>();
             c.set_status("Сохраняю. Klipper перезапустится…".into());
             c.set_status_error(false);
@@ -96,7 +99,7 @@ fn send_cmd(cmd: Command) {
 fn start(ui: &MainWindow, kind: &str) {
     let p = ui.global::<Printer>();
     let c = ui.global::<Calib>();
-    if p.get_job_running() || S.with(|s| s.borrow().running.is_some()) {
+    if !p.get_can_start() || S.with(|s| s.borrow().running.is_some()) {
         return;
     }
     let script = match kind {
@@ -134,7 +137,7 @@ fn start(ui: &MainWindow, kind: &str) {
     c.set_status_error(false);
     show_running(ui);
     crate::task::open(ui, view());
-    send_cmd(Command::Script { tag: format!("cal:{kind}"), script });
+    send_cmd(Command::Script { tag: crate::link::ScriptTag::Calibration(kind.into()), script });
 }
 
 fn show_running(ui: &MainWindow) {
@@ -193,8 +196,12 @@ fn view() -> crate::task::View {
         let (hint, state) = match &s.result {
             Some((text, true)) => (text.clone(), "failed"),
             Some((text, false)) => (text.clone(), "done"),
-            None if kind == "shaper" => ("Ничего делать не нужно. Принтер будет громко вибрировать — это нормально.".into(), "running"),
-            None if kind == "mesh" => ("Ничего делать не нужно. Стол должен быть пустым; в конце Klipper перезапустится.".into(), "running"),
+            None if kind == "shaper" => {
+                ("Ничего делать не нужно. Принтер будет громко вибрировать — это нормально.".into(), "running")
+            }
+            None if kind == "mesh" => {
+                ("Ничего делать не нужно. Стол должен быть пустым; в конце Klipper перезапустится.".into(), "running")
+            }
             None => ("Ничего делать не нужно. Не открывайте дверцу: сквозняк портит замер.".into(), "running"),
         };
         View { title: label(&kind).to_string(), info: time, steps, hint, state }
@@ -213,7 +220,11 @@ pub fn on_response(line: &str) {
                 }
                 "mesh" if line.contains("Mesh Bed Leveling Complete") => s.phase = 3,
                 "shaper" => {
-                    let freq = line.split("Testing frequency ").nth(1).and_then(|r| r.split_whitespace().next()).and_then(|f| f.parse::<f64>().ok());
+                    let freq = line
+                        .split("Testing frequency ")
+                        .nth(1)
+                        .and_then(|r| r.split_whitespace().next())
+                        .and_then(|f| f.parse::<f64>().ok());
                     if let Some(f) = freq {
                         // a new sweep starts low again: the next axis
                         if s.phase == 0 {
@@ -224,7 +235,9 @@ pub fn on_response(line: &str) {
                         s.freq = f;
                     } else if line.contains("Testing axis y") || line.contains("Recommended shaper_type_x") {
                         s.phase = s.phase.max(2);
-                    } else if line.contains("Calculating the best input shaper") || (line.contains("Wait for calculations") && s.phase >= 2) {
+                    } else if line.contains("Calculating the best input shaper")
+                        || (line.contains("Wait for calculations") && s.phase >= 2)
+                    {
                         // the X data is processed between the sweeps too: only after Y it is the last step
                         s.phase = 3;
                     }
@@ -257,7 +270,7 @@ fn parse_shapers(lines: &[String]) -> Vec<(String, String, f64)> {
         let rest = &l[i + "Recommended shaper_type_".len()..];
         let axis = rest.chars().next().unwrap_or('?').to_string();
         let ty = rest.split('=').nth(1).and_then(|s| s.split(',').next()).map(|s| s.trim().to_string());
-        let freq = rest.split('=').nth(2).and_then(|s| s.trim().split_whitespace().next()).and_then(|s| s.parse().ok());
+        let freq = rest.split('=').nth(2).and_then(|s| s.split_whitespace().next()).and_then(|s| s.parse().ok());
         if let (Some(ty), Some(freq)) = (ty, freq) {
             out.retain(|(a, _, _)| *a != axis);
             out.push((axis, ty, freq));
@@ -267,7 +280,7 @@ fn parse_shapers(lines: &[String]) -> Vec<(String, String, f64)> {
 }
 
 pub fn on_script_done(ui: &MainWindow, tag: &str, error: Option<String>) {
-    let kind = tag.trim_start_matches("cal:").to_string();
+    let kind = tag.to_string();
     let lines = S.with(|s| {
         let mut s = s.borrow_mut();
         s.timer.stop();
@@ -275,16 +288,14 @@ pub fn on_script_done(ui: &MainWindow, tag: &str, error: Option<String>) {
     });
     let c = ui.global::<Calib>();
     c.set_running("".into());
-    // G29 ends with a firmware restart, which cuts the script's answer short
-    let restart = |e: &str| {
-        let e = e.to_lowercase();
-        ["disconnect", "restart", "shutdown", "klippy"].iter().any(|w| e.contains(w))
-    };
+    // A shutdown may also mean a failed probe. Never infer success from an error.
     let (text, err) = match (kind.as_str(), &error) {
-        ("mesh", Some(e)) if restart(e) => ("Сетка снята и сохранена, прошивка перезапущена".to_string(), false),
+        ("mesh", Some(e)) => (format!("Сохранение сетки не подтверждено. Проверьте профиль после запуска: {e}"), true),
         (_, Some(e)) => (format!("{}: ошибка — {e}", label(&kind)), true),
         ("pid-nozzle" | "pid-bed", None) => match parse_pid(&lines) {
-            Some([p, i, d]) => (format!("{}: Kp {p:.2} · Ki {i:.3} · Kd {d:.1}. Сохраните, чтобы применить", label(&kind)), false),
+            Some([p, i, d]) => {
+                (format!("{}: Kp {p:.2} · Ki {i:.3} · Kd {d:.1}. Сохраните, чтобы применить", label(&kind)), false)
+            }
             None => (format!("{}: готово. Сохраните, чтобы применить", label(&kind)), false),
         },
         ("shaper", None) => {
@@ -338,7 +349,7 @@ pub fn on_state(ui: &MainWindow, st: &PrinterState) {
     let lost = !st.connected && S.with(|s| s.borrow().running.is_some());
     if lost {
         let kind = S.with(|s| s.borrow().running.as_ref().map(|r| r.0.clone())).unwrap_or_default();
-        on_script_done(ui, &format!("cal:{kind}"), Some("нет связи с принтером".into()));
+        on_script_done(ui, &kind, Some("нет связи с принтером".into()));
     }
 }
 
@@ -354,7 +365,8 @@ fn heat(t: f64) -> Color {
 
 pub fn on_info(ui: &MainWindow, info: &CalInfo) {
     let c = ui.global::<Calib>();
-    let pid = |v: Option<[f64; 3]>| v.map_or("—".to_string(), |[p, i, d]| format!("Kp {p:.2} · Ki {i:.3} · Kd {d:.1}"));
+    let pid =
+        |v: Option<[f64; 3]>| v.map_or("—".to_string(), |[p, i, d]| format!("Kp {p:.2} · Ki {i:.3} · Kd {d:.1}"));
     c.set_pid_nozzle(pid(info.pid_nozzle).into());
     c.set_pid_bed(pid(info.pid_bed).into());
     let axis = |a: &str, v: &Option<(String, f64)>| v.as_ref().map(|(t, f)| format!("{a} {t} {f:.0} Гц"));

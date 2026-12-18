@@ -130,6 +130,7 @@ pub struct DryJob {
     /// Unix seconds
     pub start: i64,
     pub minutes: u32,
+    pub stopping: bool,
 }
 
 impl DryJob {
@@ -138,7 +139,7 @@ impl DryJob {
     }
 
     fn to_json(self) -> Value {
-        json!({"material": self.material.key(), "temp": self.temp, "start": self.start, "minutes": self.minutes})
+        json!({"material": self.material.key(), "temp": self.temp, "start": self.start, "minutes": self.minutes, "stopping": self.stopping})
     }
 
     fn from_json(v: &Value) -> Option<Self> {
@@ -146,6 +147,7 @@ impl DryJob {
             material: Material::parse(v.get("material")?.as_str()?)?,
             temp: (v.get("temp")?.as_u64()? as u32).min(65),
             start: v.get("start")?.as_i64()?,
+            stopping: v.get("stopping").and_then(Value::as_bool).unwrap_or(false),
             minutes: v.get("minutes")?.as_u64()? as u32,
         })
     }

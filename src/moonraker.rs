@@ -12,9 +12,14 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 use crate::link::{
     CalInfo, Command, FileEntry, FileMeta, History, JobStat, LAST_THUMB, LIST_THUMB, LastJob, OnUpdate, Printed,
-    Receiver, Sender, Thumb, Totals, Update,
+    Receiver, Thumb, Totals, Update,
 };
 use crate::state::PrinterState;
+mod parse;
+mod thumbnails;
+use parse::*;
+pub use thumbnails::decode_png;
+use thumbnails::fetch_thumb;
 
 /// Printer objects the screen needs (`null` = all fields).
 const OBJECTS: &[&str] = &[
@@ -40,20 +45,28 @@ const PING_EVERY: Duration = Duration::from_secs(10);
 const DEAD_AFTER: Duration = Duration::from_secs(30);
 
 /// Start the client on its own thread; it reconnects forever.
-pub fn spawn(url: String, control: bool, on_update: OnUpdate) -> Sender {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+pub fn spawn(url: String, control: bool, on_update: OnUpdate) {
     std::thread::Builder::new()
         .name("moonraker".into())
         .spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("tokio runtime");
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
             rt.block_on(async {
                 let mut backoff = 1;
                 loop {
-                    if let Err(e) = session(&url, control, &mut rx, &on_update, false).await {
+                    let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+                    let (urgent, mut stop) = tokio::sync::mpsc::channel(1);
+                    tx.try_send(Command::ListFiles).unwrap();
+                    let route = Update::Link(tx, urgent);
+                    if let Err(e) = session(&url, control, &mut rx, &mut stop, &on_update, Some(route)).await {
                         log::warn!("moonraker: {e:#}");
+                    }
+                    for queue in [&mut rx, &mut stop] {
+                        queue.close();
+                        while let Ok(cmd) = queue.try_recv() {
+                            if cmd.is_control() {
+                                on_update(cmd.rejected("связь прервана, команда не отправлена"));
+                            }
+                        }
                     }
                     on_update(Update::State(PrinterState::disconnected()));
                     tokio::time::sleep(Duration::from_secs(backoff)).await;
@@ -62,21 +75,21 @@ pub fn spawn(url: String, control: bool, on_update: OnUpdate) -> Sender {
             });
         })
         .expect("spawn moonraker thread");
-    tx
 }
 
 /// Connect once, collect status, the file list with thumbnails and (optionally) one file's
 /// metadata. For `--snapshot`.
 pub async fn fetch_once(url: &str, select: Option<&str>) -> anyhow::Result<Vec<Update>> {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    tx.send(Command::ListFiles)?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let (_urgent, mut stop) = tokio::sync::mpsc::channel(1);
+    tx.try_send(Command::ListFiles)?;
     if let Some(p) = select {
-        tx.send(Command::FileMeta(p.to_string()))?;
+        tx.try_send(Command::FileMeta(p.to_string()))?;
     }
     let out = Arc::new(Mutex::new(Vec::new()));
     let sink = out.clone();
     let on_update: OnUpdate = Arc::new(move |u| sink.lock().unwrap().push(u));
-    timeout(Duration::from_secs(30), session(url, false, &mut rx, &on_update, true))
+    timeout(Duration::from_secs(30), session(url, false, &mut rx, &mut stop, &on_update, None))
         .await
         .context("timed out waiting for Moonraker")??;
     let v = std::mem::take(&mut *out.lock().unwrap());
@@ -96,15 +109,33 @@ enum Pending {
     /// Job history: when each file was last printed.
     History,
     Action(String),
+    Resume,
+    PrintStart,
     Calibration,
     Totals,
     /// A script the UI waits for (its tag).
-    Script(String),
+    Script(crate::link::ScriptTag),
 }
 
 struct Rpc {
+    on_update: OnUpdate,
     next_id: u64,
     pending: HashMap<u64, Pending>,
+}
+
+impl Drop for Rpc {
+    fn drop(&mut self) {
+        let lost = "Связь прервана. Результат неизвестен";
+        for (_, pending) in self.pending.drain() {
+            (self.on_update)(match pending {
+                Pending::Script(tag) => Update::ScriptDone { tag, error: Some(lost.into()) },
+                Pending::PrintStart => Update::Fault(format!("Запуск печати: {lost}")),
+                Pending::Resume => Update::ResumeFailed(lost.into()),
+                Pending::Action(desc) => Update::Fault(format!("{desc}: {lost}")),
+                _ => continue,
+            });
+        }
+    }
 }
 
 impl Rpc {
@@ -120,9 +151,7 @@ impl Rpc {
 }
 
 fn http_base(ws_url: &str) -> String {
-    let base = ws_url
-        .replacen("wss://", "https://", 1)
-        .replacen("ws://", "http://", 1);
+    let base = ws_url.replacen("wss://", "https://", 1).replacen("ws://", "http://", 1);
     base.trim_end_matches('/').trim_end_matches("/websocket").to_string()
 }
 
@@ -131,15 +160,21 @@ async fn session(
     url: &str,
     control: bool,
     rx: &mut Receiver,
+    stop: &mut Receiver,
     on_update: &OnUpdate,
-    once: bool,
+    route: Option<Update>,
 ) -> anyhow::Result<()> {
-    let (ws, _) = connect_async(url).await.with_context(|| format!("connect {url}"))?;
+    let (ws, _) = timeout(Duration::from_secs(8), connect_async(url)).await??;
+    let once = route.is_none();
+    if let Some(route) = route {
+        on_update(route);
+    }
+
     let (mut tx, mut stream) = ws.split();
     log::info!("connected to {url}");
     let base = http_base(url);
 
-    let mut rpc = Rpc { next_id: 0, pending: HashMap::new() };
+    let mut rpc = Rpc { on_update: on_update.clone(), next_id: 0, pending: HashMap::new() };
     let mut klippy_state = String::new();
     let mut status: Map<String, Value> = Map::new();
     let mut subscribed = false;
@@ -154,16 +189,17 @@ async fn session(
 
     let publish = |status: &Map<String, Value>, klippy: &str, job_meta: &Option<(String, Option<f64>)>| {
         let mut st = PrinterState::from_status(status, klippy);
-        if let Some((file, est)) = job_meta {
-            if *file == st.filename {
-                st.slicer_estimate = *est;
-            }
+        if let Some((file, est)) = job_meta
+            && *file == st.filename
+        {
+            st.slicer_estimate = *est;
         }
         on_update(Update::State(st));
     };
     publish(&status, "", &job_meta);
-    tx.send(rpc.request("server.info", json!({}), Pending::Info)).await?;
+    timeout(Duration::from_secs(3), tx.send(rpc.request("server.info", json!({}), Pending::Info))).await??;
 
+    let mut downloads = tokio::task::JoinSet::new();
     let mut last_seen = Instant::now();
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
@@ -172,13 +208,27 @@ async fn session(
         if once && subscribed && rpc.pending.is_empty() && rx.is_empty() && thumb_queue.is_empty() {
             return Ok(());
         }
-        if !thumb_busy {
-            if let Some(path) = thumb_queue.pop_front() {
-                thumb_busy = true;
-                tx.send(rpc.metadata(&path, Pending::ListThumb(path.clone()))).await?;
-            }
+        while downloads.try_join_next().is_some() {}
+        if !thumb_busy
+            && downloads.len() < 3
+            && let Some(path) = thumb_queue.pop_front()
+        {
+            thumb_busy = true;
+            timeout(Duration::from_secs(3), tx.send(rpc.metadata(&path, Pending::ListThumb(path.clone())))).await??;
         }
         tokio::select! {
+            biased;
+            Some(cmd) = stop.recv() => {
+                if control && matches!(cmd, Command::EmergencyStop) {
+                    timeout(Duration::from_secs(3), tx.send(to_request(&mut rpc, cmd))).await??;
+                    subscribed = false;
+                    while let Ok(queued) = rx.try_recv() {
+                        if queued.is_control() { on_update(queued.rejected("аварийный останов")); }
+                    }
+                }
+            }
+            Some(_) = downloads.join_next(), if !downloads.is_empty() => {}
+
             m = stream.next() => {
                 let msg = match m {
                     Some(m) => m.context("websocket read")?,
@@ -198,10 +248,14 @@ async fn session(
                         let msg = err.get("message").and_then(Value::as_str).unwrap_or("ошибка");
                         log::warn!("{what:?} failed: {msg}");
                         match &what {
-                            Pending::Action(desc) => on_update(Update::Toast(format!("{desc}: {}", short(msg)))),
+                            Pending::Subscribe | Pending::Info => bail!("subscription failed: {msg}"),
+                            Pending::PrintStart => on_update(Update::Fault(format!("Запуск печати: {msg}"))),
+                            Pending::Resume => on_update(Update::ResumeFailed(msg.into())),
+                            Pending::Action(desc) => on_update(Update::Fault(format!("{desc}: {}", short(msg)))),
                             Pending::Script(tag) => {
                                 on_update(Update::ScriptDone { tag: tag.clone(), error: Some(short(msg)) })
                             }
+                            Pending::Meta(path) => on_update(Update::Fault(format!("{path}: {msg}"))),
                             Pending::ListThumb(_) => thumb_busy = false,
                             _ => {}
                         }
@@ -213,7 +267,7 @@ async fn session(
                             klippy_state = result.get("klippy_state").and_then(Value::as_str).unwrap_or("").to_string();
                             log::info!("klippy_state: {klippy_state}");
                             if klippy_state == "ready" {
-                                tx.send(subscribe(&mut rpc)).await?;
+                                timeout(Duration::from_secs(3), tx.send(subscribe(&mut rpc))).await??;
                             } else {
                                 publish(&status, &klippy_state, &job_meta);
                                 if once { subscribed = true; }
@@ -226,7 +280,7 @@ async fn session(
                             subscribed = true;
                             publish(&status, &klippy_state, &job_meta);
                             if let Some(m) = want_job_meta(&status, &mut job_meta, &mut rpc) {
-                                tx.send(m).await?;
+                                timeout(Duration::from_secs(3), tx.send(m)).await??;
                             }
                         }
                         Pending::Files => {
@@ -240,18 +294,22 @@ async fn session(
                         }
                         Pending::Meta(path) => {
                             let mut meta = parse_meta(&path, &result);
-                            meta.thumb = fetch_thumb(&base, &path, &result, 300).await;
-                            on_update(Update::Meta(meta));
+                            let (base, on_update) = (base.clone(), on_update.clone());
+                            let job = async move {
+                                meta.thumb = fetch_thumb(&base, &path, &result, 300, 180).await;
+                                on_update(Update::Meta(meta));
+                            };
+                            if once { job.await } else { downloads.spawn(job); }
                         }
                         Pending::ListThumb(path) => {
                             thumb_busy = false;
                             let (base, on_update) = (base.clone(), on_update.clone());
                             let job = async move {
-                                if let Some(t) = fetch_thumb(&base, &path, &result, 150).await {
-                                    on_update(Update::FileThumb { path, thumb: t.shrink(LIST_THUMB) });
+                                if let Some(t) = fetch_thumb(&base, &path, &result, 150, LIST_THUMB).await {
+                                    on_update(Update::FileThumb { path, thumb: t });
                                 }
                             };
-                            if once { job.await } else { tokio::spawn(job); }
+                            if once { job.await } else { downloads.spawn(job); }
                         }
                         Pending::JobMeta(file) => {
                             let est = result.get("estimated_time").and_then(Value::as_f64);
@@ -261,11 +319,12 @@ async fn session(
                             }
                             let (base, on_update) = (base.clone(), on_update.clone());
                             let job = async move {
-                                if let Some(t) = fetch_thumb(&base, &file, &result, 600).await {
-                                    on_update(Update::JobThumb { file, thumb: t });
+                                if let Some(t) = fetch_thumb(&base, &file, &result, 600, 600).await
+                                    && let Ok(update) = tokio::task::spawn_blocking(move || Update::job_thumb(file, t)).await {
+                                        on_update(update);
                                 }
                             };
-                            if once { job.await } else { tokio::spawn(job); }
+                            if once { job.await } else { downloads.spawn(job); }
                         }
                         Pending::History => {
                             let (history, meta) = parse_history(&result);
@@ -280,18 +339,19 @@ async fn session(
                                 last_thumb = Some(path.clone());
                                 let (base, on_update) = (base.clone(), on_update.clone());
                                 let job = async move {
-                                    if let Some(t) = fetch_thumb(&base, &path, &meta, 300).await {
-                                        on_update(Update::LastThumb { path, thumb: t.shrink(LAST_THUMB) });
+                                    if let Some(t) = fetch_thumb(&base, &path, &meta, 300, LAST_THUMB).await {
+                                        on_update(Update::LastThumb { path, thumb: t });
                                     }
                                 };
-                                if once { job.await } else { tokio::spawn(job); }
+                                if once { job.await } else { downloads.spawn(job); }
                             }
                         }
+                        Pending::Resume | Pending::PrintStart => {},
                         Pending::Action(desc) => log::info!("done: {desc}"),
                         Pending::Calibration => on_update(Update::Calibration(parse_calibration(&result))),
                         Pending::Totals => on_update(Update::Totals(parse_totals(&result))),
                         Pending::Script(tag) => {
-                            log::info!("done: script {tag}");
+                            log::info!("done: script {tag:?}");
                             on_update(Update::ScriptDone { tag, error: None });
                         }
                     }
@@ -304,26 +364,30 @@ async fn session(
                             merge(&mut status, diff);
                             publish(&status, &klippy_state, &job_meta);
                             if let Some(m) = want_job_meta(&status, &mut job_meta, &mut rpc) {
-                                tx.send(m).await?;
+                                timeout(Duration::from_secs(3), tx.send(m)).await??;
                             }
                         }
                     }
                     "notify_klippy_ready" => {
+                        subscribed = false;
+                        status.clear();
                         klippy_state = "ready".into();
-                        tx.send(subscribe(&mut rpc)).await?;
+                        timeout(Duration::from_secs(3), tx.send(subscribe(&mut rpc))).await??;
                     }
                     "notify_klippy_shutdown" => {
+                        subscribed = false;
                         klippy_state = "shutdown".into();
                         status.remove("webhooks");
                         publish(&status, &klippy_state, &job_meta);
                     }
                     "notify_klippy_disconnected" => {
+                        subscribed = false;
                         klippy_state = "disconnected".into();
                         status.clear();
                         publish(&status, &klippy_state, &job_meta);
                     }
                     "notify_filelist_changed" => {
-                        tx.send(rpc.request("server.files.list", json!({"root": "gcodes"}), Pending::Files)).await?;
+                        timeout(Duration::from_secs(3), tx.send(rpc.request("server.files.list", json!({"root": "gcodes"}), Pending::Files))).await??;
                     }
                     "notify_gcode_response" => {
                         if let Some(line) = v.pointer("/params/0").and_then(Value::as_str) {
@@ -331,33 +395,35 @@ async fn session(
                         }
                     }
                     "notify_history_changed" => {
-                        tx.send(history_request(&mut rpc)).await?;
+                        timeout(Duration::from_secs(3), tx.send(history_request(&mut rpc))).await??;
                     }
                     _ => {}
                 }
             }
             cmd = rx.recv() => {
                 let Some(cmd) = cmd else { bail!("command channel closed") };
-                if cmd.is_control() && !control {
-                    log::info!("view-only, not sent: {}", cmd.describe());
-                    on_update(Update::Toast(format!("Только просмотр: {}", cmd.describe())));
-                    if let Command::Script { tag, .. } = cmd {
-                        on_update(Update::ScriptDone { tag, error: Some("только просмотр".into()) });
+                if cmd.is_control() {
+                    let st = PrinterState::from_status(&status, &klippy_state);
+                    let recovery = matches!(cmd, Command::FirmwareRestart | Command::KlipperRestart);
+                    let starting = rpc.pending.values().any(|op| matches!(op, Pending::PrintStart));
+                    let incompatible = starting && matches!(cmd, Command::Gcode(_) | Command::Script {..} | Command::PrintStart(_));
+                    if !control || incompatible || (!subscribed && !recovery) || !cmd.allowed(&st) {
+                        on_update(cmd.rejected(if !control { "только просмотр" } else { "состояние принтера изменилось" }));
+                        continue;
                     }
-                    continue;
                 }
                 log::info!("send: {}", cmd.describe());
                 let with_history = matches!(cmd, Command::ListFiles | Command::Stats);
-                tx.send(to_request(&mut rpc, cmd)).await?;
+                timeout(Duration::from_secs(3), tx.send(to_request(&mut rpc, cmd))).await??;
                 if with_history {
-                    tx.send(history_request(&mut rpc)).await?;
+                    timeout(Duration::from_secs(3), tx.send(history_request(&mut rpc))).await??;
                 }
             }
             _ = ping.tick() => {
                 if last_seen.elapsed() > DEAD_AFTER {
                     bail!("no data from Moonraker for {}s", DEAD_AFTER.as_secs());
                 }
-                tx.send(Message::Ping(Vec::new().into())).await?;
+                timeout(Duration::from_secs(3), tx.send(Message::Ping(Vec::new().into()))).await??;
             }
         }
     }
@@ -379,110 +445,6 @@ fn want_job_meta(
 
 fn history_request(rpc: &mut Rpc) -> Message {
     rpc.request("server.history.list", json!({"limit": 500, "order": "desc"}), Pending::History)
-}
-
-/// `server.history.list` (newest job first) → when each file was last printed, the newest
-/// finished job, and that job's file metadata (it lists the thumbnails).
-fn parse_history(result: &Value) -> (History, Option<Value>) {
-    let mut history = History::default();
-    let mut last_meta = None;
-    let jobs = result.get("jobs").and_then(Value::as_array).into_iter().flatten();
-    for (rank, job) in jobs.enumerate() {
-        let Some(file) = job.get("filename").and_then(Value::as_str) else { continue };
-        let num = |k: &str| job.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-        history.printed.entry(file.to_string()).or_insert(Printed { rank, start: num("start_time") });
-        let status = job.get("status").and_then(Value::as_str).unwrap_or("");
-        let meta = job.get("metadata");
-        let meta_num = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_f64).filter(|v| *v > 0.0);
-        let fraction = meta_num("filament_total").map(|total| (num("filament_used") / total).clamp(0.0, 1.0));
-        let grams = meta_num("filament_weight_total").zip(fraction).map(|(w, f)| w * f);
-        history.jobs.push(JobStat {
-            path: file.to_string(),
-            status: status.to_string(),
-            start: num("start_time"),
-            print_duration: num("print_duration"),
-            filament_mm: num("filament_used"),
-            grams,
-            fraction,
-        });
-        if history.last.is_none() && status != "in_progress" {
-            history.last = Some(LastJob {
-                path: file.to_string(),
-                status: status.to_string(),
-                end_time: num("end_time"),
-                print_duration: num("print_duration"),
-                filament_mm: num("filament_used"),
-                exists: job.get("exists").and_then(Value::as_bool).unwrap_or(false),
-            });
-            last_meta = job.get("metadata").cloned();
-        }
-    }
-    (history, last_meta)
-}
-
-/// `printer.objects.query` of configfile and bed_mesh → what the printer is calibrated with.
-fn parse_calibration(result: &Value) -> CalInfo {
-    let status = result.get("status");
-    let cf = status.and_then(|s| s.get("configfile"));
-    let settings = cf.and_then(|c| c.get("settings"));
-    let opt = |sec: &str, key: &str| settings.and_then(|s| s.get(sec)).and_then(|s| s.get(key));
-    let num = |sec: &str, key: &str| opt(sec, key).and_then(Value::as_f64);
-    let pid = |sec: &str| {
-        (opt(sec, "control").and_then(Value::as_str) == Some("pid"))
-            .then(|| Some([num(sec, "pid_kp")?, num(sec, "pid_ki")?, num(sec, "pid_kd")?]))
-            .flatten()
-    };
-    let shaper = |axis: &str| {
-        let t = opt("input_shaper", &format!("shaper_type_{axis}"))
-            .or_else(|| opt("input_shaper", "shaper_type"))
-            .and_then(Value::as_str)?;
-        Some((t.to_string(), num("input_shaper", &format!("shaper_freq_{axis}"))?))
-    };
-    let bm = status.and_then(|s| s.get("bed_mesh"));
-    let profiles = bm.and_then(|b| b.get("profiles")).and_then(Value::as_object);
-    let active = bm.and_then(|b| b.get("profile_name")).and_then(Value::as_str).unwrap_or("");
-    // QIDI's G29 calibrates the whole bed into "kamp"; "default" is the last print's adaptive mesh
-    let name = ["kamp", active, "default"]
-        .into_iter()
-        .find(|n| !n.is_empty() && profiles.is_some_and(|p| p.contains_key(*n)))
-        .map(str::to_string)
-        .or_else(|| profiles.and_then(|p| p.keys().next().cloned()))
-        .unwrap_or_default();
-    let mesh = profiles
-        .and_then(|p| p.get(&name))
-        .and_then(|p| p.get("points"))
-        .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|r| r.as_array().map(|r| r.iter().filter_map(Value::as_f64).collect::<Vec<_>>()))
-                .filter(|r| !r.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    CalInfo {
-        pid_nozzle: pid("extruder"),
-        pid_bed: pid("heater_bed"),
-        shaper_x: shaper("x"),
-        shaper_y: shaper("y"),
-        mesh_name: name,
-        mesh,
-        // Every print leaves its adaptive mesh unsaved; only PID and shaper results count here
-        save_pending: cf
-            .and_then(|c| c.get("save_config_pending_items"))
-            .and_then(Value::as_object)
-            .is_some_and(|items| items.keys().any(|k| ["extruder", "heater_bed", "input_shaper"].contains(&k.as_str()))),
-    }
-}
-
-fn parse_totals(result: &Value) -> Totals {
-    let t = result.get("job_totals");
-    let num = |k: &str| t.and_then(|t| t.get(k)).and_then(Value::as_f64).unwrap_or(0.0);
-    Totals {
-        jobs: num("total_jobs") as u64,
-        print_time: num("total_print_time"),
-        filament_mm: num("total_filament_used"),
-        longest_print: num("longest_print"),
-    }
 }
 
 fn subscribe(rpc: &mut Rpc) -> Message {
@@ -516,9 +478,9 @@ fn to_request(rpc: &mut Rpc, cmd: Command) -> Message {
         Command::FlowFactor(p) => gcode(rpc, format!("M221 S{}", p.clamp(50, 150)), desc),
         Command::ZReset => gcode(rpc, "SET_GCODE_OFFSET Z=0 MOVE=1".into(), desc),
         Command::ClearJob => gcode(rpc, "SDCARD_RESET_FILE".into(), desc),
-        Command::PrintStart(p) => rpc.request("printer.print.start", json!({"filename": p}), Pending::Action(desc)),
+        Command::PrintStart(p) => rpc.request("printer.print.start", json!({"filename": p}), Pending::PrintStart),
         Command::Pause => rpc.request("printer.print.pause", json!({}), Pending::Action(desc)),
-        Command::Resume => rpc.request("printer.print.resume", json!({}), Pending::Action(desc)),
+        Command::Resume => rpc.request("printer.print.resume", json!({}), Pending::Resume),
         Command::Cancel => rpc.request("printer.print.cancel", json!({}), Pending::Action(desc)),
         Command::EmergencyStop => rpc.request("printer.emergency_stop", json!({}), Pending::Action(desc)),
         Command::FirmwareRestart => rpc.request("printer.firmware_restart", json!({}), Pending::Action(desc)),
@@ -539,153 +501,85 @@ fn short(msg: &str) -> String {
     msg.lines().next().unwrap_or(msg).trim_start_matches("!! ").to_string()
 }
 
-fn parse_files(result: &Value) -> Vec<FileEntry> {
-    let mut files: Vec<FileEntry> = result
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|f| {
-            let path = f.get("path")?.as_str()?.to_string();
-            let lower = path.to_lowercase();
-            if !lower.ends_with(".gcode") || path.split('/').any(|seg| seg.starts_with('.')) {
-                return None;
-            }
-            Some(FileEntry {
-                path,
-                modified: f.get("modified").and_then(Value::as_f64).unwrap_or(0.0),
-                size: f.get("size").and_then(Value::as_u64).unwrap_or(0),
-            })
-        })
-        .collect();
-    files.sort_by(|a, b| b.modified.total_cmp(&a.modified));
-    files
-}
-
-fn parse_meta(path: &str, m: &Value) -> FileMeta {
-    let num = |k: &str| m.get(k).and_then(Value::as_f64);
-    FileMeta {
-        path: path.to_string(),
-        estimated_time: num("estimated_time"),
-        filament_g: num("filament_weight_total"),
-        layer_height: num("layer_height"),
-        filament_type: m.get("filament_type").and_then(Value::as_str).map(str::to_string),
-        thumb: None,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lost_session_fails_every_pending_operation() {
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let log = out.clone();
+        let mut rpc =
+            Rpc { next_id: 0, pending: HashMap::new(), on_update: Arc::new(move |u| log.lock().unwrap().push(u)) };
+        let _ = to_request(&mut rpc, Command::Resume);
+        let _ = to_request(
+            &mut rpc,
+            Command::Script { tag: crate::link::ScriptTag::Busy("test".into()), script: "test".into() },
+        );
+        drop(rpc);
+        let updates = out.lock().unwrap();
+        assert_eq!(updates.len(), 2);
+        assert!(updates.iter().any(|u| matches!(u, Update::ScriptDone { error: Some(_), .. })));
+        assert!(updates.iter().any(|u| matches!(u, Update::ResumeFailed(_))));
     }
-}
-
-/// Download and decode the largest thumbnail up to `max_width` that Moonraker knows for a file.
-async fn fetch_thumb(base: &str, path: &str, meta: &Value, max_width: u64) -> Option<Thumb> {
-    let list = meta.get("thumbnails")?.as_array()?;
-    let width = |t: &Value| t.get("width").and_then(Value::as_u64).unwrap_or(0);
-    let best = list
-        .iter()
-        .filter(|t| width(t) <= max_width)
-        .max_by_key(|t| width(t))
-        .or_else(|| list.iter().min_by_key(|t| width(t)))?;
-    let rel = best.get("relative_path")?.as_str()?;
-    let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-    let full = if dir.is_empty() { rel.to_string() } else { format!("{dir}/{rel}") };
-    let url = format!("{base}/server/files/gcodes/{}", encode_path(&full));
-    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<Thumb> {
-        let bytes = ureq::get(&url).call()?.body_mut().read_to_vec()?;
-        decode_png(&bytes)
-    })
-    .await
-    .ok()?;
-    match res {
-        Ok(t) => Some(t),
-        Err(e) => {
-            log::warn!("thumbnail for {path}: {e:#}");
-            None
-        }
-    }
-}
-
-pub fn decode_png(bytes: &[u8]) -> anyhow::Result<Thumb> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info()?;
-    let mut buf = vec![0; reader.output_buffer_size().context("png too large")?];
-    let info = reader.next_frame(&mut buf)?;
-    let px = &buf[..info.buffer_size()];
-    let rgba: Vec<u8> = match info.color_type {
-        png::ColorType::Rgba => px.to_vec(),
-        png::ColorType::Rgb => px.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => px.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
-        png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        other => bail!("unsupported png color type {other:?}"),
-    };
-    Ok(Thumb { width: info.width, height: info.height, rgba })
-}
-
-/// Percent-encode each path segment (spaces, Cyrillic, ...), keeping '/'.
-fn encode_path(path: &str) -> String {
-    let mut out = String::new();
-    for b in path.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// Moonraker sends only changed fields; merge them per object.
-fn merge(status: &mut Map<String, Value>, diff: &Map<String, Value>) {
-    for (name, fields) in diff {
-        match (status.get_mut(name), fields.as_object()) {
-            (Some(Value::Object(cur)), Some(new)) => {
-                for (k, v) in new {
-                    cur.insert(k.clone(), v.clone());
-                }
-            }
-            _ => {
-                status.insert(name.clone(), fields.clone());
-            }
-        }
+    #[test]
+    fn controls_require_current_print_state() {
+        let cmd = Command::PrintStart("test".into());
+        assert!(!cmd.allowed(&PrinterState::disconnected()));
+        assert!(!cmd.allowed(&crate::mock::state("printing")));
+        assert!(!cmd.allowed(&crate::mock::state("paused")));
+        assert!(cmd.allowed(&crate::mock::state("idle")));
+        assert!(!Command::Resume.allowed(&crate::mock::state("idle")));
+        assert!(Command::Resume.allowed(&crate::mock::state("paused")));
     }
 }
 
 #[cfg(test)]
-mod tests {
+mod transport_tests {
     use super::*;
+    use tokio::net::TcpListener;
 
-    #[test]
-    fn history_keeps_job_order_and_skips_the_running_job() {
-        let result = json!({"jobs": [
-            {"filename": "now.gcode", "status": "in_progress", "start_time": 5.0},
-            {"filename": "a.gcode", "status": "completed", "start_time": 1.0, "end_time": 2.0,
-             "print_duration": 60.0, "filament_used": 1500.0, "exists": true,
-             "metadata": {"thumbnails": [{"width": 32, "relative_path": ".thumbs/a-32x32.png"}]}},
-            {"filename": "b.gcode", "status": "cancelled", "start_time": 9.0},
-            {"filename": "a.gcode", "status": "completed", "start_time": 0.5},
-        ]});
-        let (h, meta) = parse_history(&result);
-        let last = h.last.unwrap();
-        assert_eq!((last.path.as_str(), last.status.as_str(), last.exists), ("a.gcode", "completed", true));
-        assert!(meta.unwrap().get("thumbnails").is_some());
-        assert_eq!(h.printed["now.gcode"].rank, 0);
-        assert_eq!(h.printed["a.gcode"], Printed { rank: 1, start: 1.0 });
-        assert_eq!(h.printed["b.gcode"].rank, 2);
-        assert_eq!(h.jobs.len(), 4);
-    }
-
-    #[test]
-    fn calibration_from_config_and_mesh() {
-        let result = json!({"status": {
-            "configfile": {"save_config_pending_items": {"bed_mesh default": {}, "input_shaper": {}}, "settings": {
-                "extruder": {"control": "pid", "pid_kp": 33.555, "pid_ki": 4.76, "pid_kd": 59.141},
-                "heater_bed": {"control": "pid", "pid_kp": 71.2, "pid_ki": 1.2, "pid_kd": 1041.7},
-                "input_shaper": {"shaper_type_x": "2hump_ei", "shaper_freq_x": 80.0,
-                                 "shaper_type_y": "mzv", "shaper_freq_y": 52.5}}},
-            "bed_mesh": {"profile_name": "default", "profiles": {
-                "default": {"points": [[0.0, 0.1], [0.2, 0.3]]},
-                "kamp": {"points": [[-0.1, 0.0], [0.1, 0.2]]}}}}});
-        let c = parse_calibration(&result);
-        assert_eq!(c.pid_nozzle, Some([33.555, 4.76, 59.141]));
-        assert_eq!(c.shaper_y, Some(("mzv".to_string(), 52.5)));
-        assert_eq!(c.mesh_name, "kamp");
-        assert_eq!(c.mesh, vec![vec![-0.1, 0.0], vec![0.1, 0.2]]);
-        assert!(c.save_pending);
+    // The local HTTP server deliberately never answers the selected thumbnail request.
+    // The WebSocket must still receive the emergency stop before HTTP times out.
+    #[tokio::test]
+    async fn stop_is_independent_of_http_and_old_session_cannot_replay() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/websocket", listener.local_addr().unwrap());
+        let (normal, mut rx) = tokio::sync::mpsc::channel(16);
+        let (urgent, mut stop) = tokio::sync::mpsc::channel(1);
+        let route = Update::Link(normal.clone(), urgent.clone());
+        let callback: OnUpdate = Arc::new(|_| {});
+        let client = tokio::spawn(async move { session(&url, true, &mut rx, &mut stop, &callback, Some(route)).await });
+        let server = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            let read = |msg: Message| serde_json::from_str::<Value>(msg.to_text().unwrap()).unwrap();
+            let info = read(ws.next().await.unwrap().unwrap());
+            assert_eq!(info["method"], "server.info");
+            ws.send(Message::text(json!({"id":info["id"],"result":{"klippy_state":"ready"}}).to_string()))
+                .await
+                .unwrap();
+            let sub = read(ws.next().await.unwrap().unwrap());
+            assert_eq!(sub["method"], "printer.objects.subscribe");
+            ws.send(Message::text(
+                json!({"id":sub["id"],"result":{"status":{"print_stats":{"state":"standby"}}}}).to_string(),
+            ))
+            .await
+            .unwrap();
+            normal.try_send(Command::FileMeta("test.gcode".into())).unwrap();
+            let meta = read(ws.next().await.unwrap().unwrap());
+            ws.send(Message::text(
+                json!({"id":meta["id"],"result":{"thumbnails":[{"width":48,"relative_path":"thumb.png"}]}}).to_string(),
+            ))
+            .await
+            .unwrap();
+            let (_http, _) = listener.accept().await.unwrap();
+            urgent.try_send(Command::EmergencyStop).unwrap();
+            let request = read(ws.next().await.unwrap().unwrap());
+            assert_eq!(request["method"], "printer.emergency_stop");
+            ws.close(None).await.unwrap();
+        };
+        timeout(Duration::from_secs(3), server).await.unwrap();
+        assert!(client.await.unwrap().is_err());
+        assert!(normal.try_send(Command::PrintStart("test.gcode".into())).is_err());
     }
 }

@@ -76,22 +76,26 @@ pub fn tiles(jobs: &[JobStat], totals: Option<&Totals>, now: f64) -> (Vec<StatTi
         completed.iter().map(|j| j.print_duration).sum::<f64>() / completed.len() as f64
     };
 
-    let tile = |label: &str, value: String, note: String| StatTile { label: label.into(), value: value.into(), note: note.into() };
+    let tile = |label: &str, value: String, note: String| StatTile {
+        label: label.into(),
+        value: value.into(),
+        note: note.into(),
+    };
     let v = vec![
         tile("Печатей", total_jobs.to_string(), format!("успешно {success:.0}%")),
         tile("Время печати", hours(print_time), format!("самая долгая {}", format_duration(longest))),
         tile(
             "Пластик",
             metres(filament),
-            if grams > 0.0 { format!("≈ {:.1} кг", grams / 1000.0) } else { "по слайсеру нет данных".into() },
+            if grams > 0.0 {
+                format!("≈ {:.1} кг", grams / 1000.0)
+            } else {
+                "по слайсеру нет данных".into()
+            },
         ),
         tile("За 30 дней", month.len().to_string(), format!("{} · {}", hours(month_time), metres(month_fil))),
         tile("Отменено / ошибки", format!("{cancelled} / {failed}"), format!("из последних {}", finished.len())),
-        tile(
-            "Средняя печать",
-            if avg > 0.0 { format_duration(avg) } else { "—".into() },
-            format!("{done} завершено"),
-        ),
+        tile("Средняя печать", if avg > 0.0 { format_duration(avg) } else { "—".into() }, format!("{done} завершено")),
     ];
 
     let mut by_file: HashMap<&str, usize> = HashMap::new();
@@ -125,7 +129,15 @@ mod tests {
     use super::*;
 
     fn job(path: &str, status: &str, start: f64, dur: f64) -> JobStat {
-        JobStat { path: path.into(), status: status.into(), start, print_duration: dur, filament_mm: 1000.0, grams: Some(3.0), fraction: None }
+        JobStat {
+            path: path.into(),
+            status: status.into(),
+            start,
+            print_duration: dur,
+            filament_mm: 1000.0,
+            grams: Some(3.0),
+            fraction: None,
+        }
     }
 
     #[test]

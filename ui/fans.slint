@@ -108,6 +108,7 @@ component FanRow inherits Card {
             Btn {
                 width: 46px;
                 height: 34px;
+                enabled: Printer.can-adjust;
                 text: step == 0 ? "Выкл" : step + "%";
                 text-size: 12px;
                 base: round(root.speed * 100) == step ? Theme.accent : Theme.card2;
@@ -128,12 +129,12 @@ export component FansPage inherits VerticalLayout {
         speed: Printer.fan-part;
     }
     FanRow {
-        title: "Боковой вентилятор";
+        title: "Боковой обдув";
         fan: "aux";
         speed: Printer.fan-aux;
     }
     FanRow {
-        title: "Циркуляция камеры";
+        title: "Обдув камеры";
         fan: "chamber";
         speed: Printer.fan-chamber;
     }

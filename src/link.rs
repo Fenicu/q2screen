@@ -5,23 +5,44 @@ use std::sync::Arc;
 use crate::net::NetInfo;
 use crate::state::PrinterState;
 
+/// Completion is routed by operation, independently of display strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptTag {
+    Calibration(String),
+    Change(&'static str),
+    Runout(&'static str),
+    Nozzle,
+    DryStart,
+    DryStop,
+    Busy(String),
+}
+
 /// What the UI asks the printer to do.
 #[derive(Debug, Clone)]
 pub enum Command {
     /// Arbitrary G-code. The UI only sends it when no print is running.
     Gcode(String),
     /// G-code whose end the UI waits for: answered with [`Update::ScriptDone`] with the same tag.
-    Script { tag: String, script: String },
+    Script {
+        tag: ScriptTag,
+        script: String,
+    },
     /// Baby-stepping Z during a print (mm, relative).
     ZAdjust(f64),
     /// Stop printing one object of the running print (allowed during a print).
     ExcludeObject(String),
     /// Heater target, °C (allowed during a print): heater is nozzle | bed | chamber.
-    SetTemp { heater: String, value: i32 },
+    SetTemp {
+        heater: String,
+        value: i32,
+    },
     /// Chamber light (QIDI's `caselight` pin).
     SetLight(bool),
     /// fan: part | aux | chamber; speed 0..1.
-    SetFan { fan: String, speed: f64 },
+    SetFan {
+        fan: String,
+        speed: f64,
+    },
     /// Print speed factor, percent (M220).
     SpeedFactor(i32),
     /// Extrusion (flow) factor, percent (M221).
@@ -51,17 +72,52 @@ impl Command {
         !matches!(self, Command::ListFiles | Command::FileMeta(_) | Command::QueryCalibration | Command::Stats)
     }
 
+    pub fn rejected(self, reason: &str) -> Update {
+        match self {
+            Self::Script { tag, .. } => Update::ScriptDone { tag, error: Some(reason.into()) },
+            Self::Resume => Update::ResumeFailed(reason.into()),
+            _ => Update::Fault(format!("{}: {reason}", self.describe())),
+        }
+    }
+
+    /// Check the latest subscribed state again immediately before dispatch.
+    pub fn allowed(&self, st: &PrinterState) -> bool {
+        use Command::*;
+        if !self.is_control() {
+            return true;
+        }
+        if matches!(self, EmergencyStop | FirmwareRestart | KlipperRestart) {
+            return st.connected;
+        }
+        if !st.ready() || st.print_state.is_empty() {
+            return false;
+        }
+        match self {
+            Resume => st.print_state == "paused",
+            Script { tag: ScriptTag::Runout(_), .. } => st.print_state == "paused",
+            Pause => st.print_state == "printing",
+            Cancel | ExcludeObject(_) | SpeedFactor(_) | FlowFactor(_) | ZAdjust(_) | ZReset => st.job_running(),
+            Gcode(_) | Script { .. } | PrintStart(_) | ClearJob => !st.job_running(),
+            _ => true,
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             Command::Gcode(s) => s.replace('\n', "; "),
-            Command::Script { tag, .. } if tag.starts_with("cal:") => format!("калибровка ({})", &tag[4..]),
-            Command::Script { tag, .. } => format!("замена пластика ({tag})"),
+            Command::Script { tag, .. } => format!("{tag:?}"),
             Command::QueryCalibration => "данные калибровки".into(),
             Command::Stats => "статистика".into(),
             Command::ZAdjust(d) => format!("Z {d:+.2}"),
             Command::ExcludeObject(n) => format!("исключить {n}"),
             Command::SetTemp { heater, value } => format!("{} {value}°", heater_name(heater)),
-            Command::SetLight(on) => if *on { "свет вкл".into() } else { "свет выкл".into() },
+            Command::SetLight(on) => {
+                if *on {
+                    "свет вкл".into()
+                } else {
+                    "свет выкл".into()
+                }
+            }
             Command::SetFan { fan, speed } => format!("вентилятор {} {:.0}%", fan_name(fan), speed * 100.0),
             Command::SpeedFactor(p) => format!("скорость {p}%"),
             Command::FlowFactor(p) => format!("поток {p}%"),
@@ -211,11 +267,8 @@ impl Thumb {
                         n += 1;
                     }
                 }
-                if a == 0 {
-                    out.extend_from_slice(&[0, 0, 0, 0]);
-                } else {
-                    out.extend_from_slice(&[(r / a) as u8, (g / a) as u8, (b / a) as u8, (a / n) as u8]);
-                }
+                let color = |channel: u32| channel.checked_div(a).unwrap_or_default() as u8;
+                out.extend_from_slice(&[color(r), color(g), color(b), (a / n) as u8]);
             }
         }
         Thumb { width: w, height: h, rgba: out }
@@ -235,19 +288,36 @@ pub struct FileMeta {
 /// What the printer and network links report back to the UI.
 #[derive(Debug, Clone)]
 pub enum Update {
+    /// A fresh command route for each connection. Old senders cannot reach a new session.
+    Link(Sender, Sender),
+    Fault(String),
+    ResumeFailed(String),
     State(PrinterState),
     Files(Vec<FileEntry>),
     /// Small thumbnail for a row of the file list.
-    FileThumb { path: String, thumb: Thumb },
+    FileThumb {
+        path: String,
+        thumb: Thumb,
+    },
     Meta(FileMeta),
     /// Thumbnail of the file being printed.
-    JobThumb { file: String, thumb: Thumb },
+    JobThumb {
+        file: String,
+        preview: Thumb,
+        thumb: Thumb,
+    },
     Net(NetInfo),
     History(History),
     /// Thumbnail of the newest job in the history.
-    LastThumb { path: String, thumb: Thumb },
+    LastThumb {
+        path: String,
+        thumb: Thumb,
+    },
     /// A [`Command::Script`] ended; `error` is Klipper's message if it failed.
-    ScriptDone { tag: String, error: Option<String> },
+    ScriptDone {
+        tag: ScriptTag,
+        error: Option<String>,
+    },
     /// A line Klipper printed to the console (`notify_gcode_response`).
     GcodeResponse(String),
     Calibration(CalInfo),
@@ -335,8 +405,14 @@ pub const LIST_THUMB: u32 = 48;
 /// Long side of the "last print" thumbnail on the main screen, pixels.
 pub const LAST_THUMB: u32 = 120;
 
-pub type Sender = tokio::sync::mpsc::UnboundedSender<Command>;
-pub type Receiver = tokio::sync::mpsc::UnboundedReceiver<Command>;
+impl Update {
+    pub fn job_thumb(file: String, thumb: Thumb) -> Self {
+        Self::JobThumb { file, preview: thumb.grow(464, 232), thumb: thumb.shrink(120) }
+    }
+}
+
+pub type Sender = tokio::sync::mpsc::Sender<Command>;
+pub type Receiver = tokio::sync::mpsc::Receiver<Command>;
 pub type OnUpdate = Arc<dyn Fn(Update) + Send + Sync>;
 
 #[cfg(test)]

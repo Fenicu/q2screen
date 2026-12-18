@@ -24,6 +24,7 @@ component Stepper inherits Card {
         }
         Btn {
             width: 64px;
+            enabled: Printer.can-adjust && Printer.job-running;
             text: root.minus;
             text-size: 13px;
             clicked => {
@@ -41,6 +42,7 @@ component Stepper inherits Card {
         }
         Btn {
             width: 64px;
+            enabled: Printer.can-adjust && Printer.job-running;
             text: root.plus;
             text-size: 13px;
             clicked => {
@@ -49,6 +51,7 @@ component Stepper inherits Card {
         }
         Btn {
             width: 60px;
+            enabled: Printer.can-adjust && Printer.job-running;
             text: root.reset;
             text-size: 12px;
             clicked => {
@@ -100,7 +103,7 @@ export component TunePage inherits VerticalLayout {
     }
     Stepper {
         vertical-stretch: 1;
-        title: "Z-offset";
+        title: "Смещение Z";
         value: Printer.z-offset-text;
         minus: "−0.01";
         plus: "+0.01";

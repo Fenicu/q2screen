@@ -26,7 +26,22 @@ pub const MAX_HOURS: i32 = 11;
 const GRACE_SECS: i64 = 60;
 
 #[derive(Default)]
+enum Phase {
+    #[default]
+    Running,
+    Starting,
+    Stopping,
+    Failed,
+}
+
+#[derive(Default)]
 struct State {
+    phase: Phase,
+    requested: i64,
+    confirmed: bool,
+    ready: bool,
+    at_target: bool,
+    off: bool,
     job: Option<DryJob>,
     send: Option<Rc<dyn Fn(Command)>>,
     timer: slint::Timer,
@@ -81,7 +96,7 @@ pub fn wire(ui: &MainWindow, send: Rc<dyn Fn(Command)>) {
     let w = ui.as_weak();
     d.on_stop(move || {
         if let Some(ui) = w.upgrade() {
-            end(&ui, true, "Сушка остановлена");
+            stop(&ui);
         }
     });
 }
@@ -110,7 +125,7 @@ fn persist(job: Option<DryJob>) {
 
 fn start(ui: &MainWindow) {
     let p = ui.global::<Printer>();
-    if p.get_job_running() {
+    if !p.get_can_start() || !p.get_dryer_available() {
         p.set_toast("Во время печати сушка недоступна".into());
         return;
     }
@@ -118,63 +133,157 @@ fn start(ui: &MainWindow) {
     let Some(material) = Material::from_index(d.get_material()) else { return };
     let temp = d.get_temp().clamp(MIN_TEMP, MAX_TEMP);
     let hours = d.get_hours().clamp(1, MAX_HOURS);
-    let job = DryJob { material, temp: temp as u32, start: now(), minutes: hours as u32 * 60 };
-    send(Command::Gcode(format!("M141 S{temp}\nM140 S{temp}")));
-    S.with(|s| s.borrow_mut().job = Some(job));
+    let job = DryJob { stopping: false, material, temp: temp as u32, start: now(), minutes: hours as u32 * 60 };
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.job = Some(job);
+        s.phase = Phase::Starting;
+        s.requested = now();
+        s.confirmed = false;
+        s.at_target = false;
+    });
     persist(Some(job));
-    p.set_toast(format!("Сушка {}: {temp}° на {hours} ч", material.name()).into());
+    send(Command::Script { tag: crate::link::ScriptTag::DryStart, script: format!("M141 S{temp}\nM140 S{temp}") });
     show(ui);
 }
 
-/// Stop drying; `heaters_off` sends M141/M140 S0 (not when a print took the heaters over).
-fn end(ui: &MainWindow, heaters_off: bool, note: &str) {
-    if S.with(|s| s.borrow_mut().job.take()).is_none() {
+fn stop(ui: &MainWindow) {
+    let Some(mut job) = S.with(|s| s.borrow().job) else { return };
+    if !ui.global::<Printer>().get_can_control() || ui.global::<Printer>().get_job_running() {
         return;
     }
-    if heaters_off {
-        send(Command::Gcode("M141 S0\nM140 S0".into()));
-    }
+    job.stopping = true;
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.job = Some(job);
+        s.phase = Phase::Stopping;
+        s.confirmed = false;
+        s.requested = now();
+    });
+    persist(Some(job));
+    send(Command::Script { tag: crate::link::ScriptTag::DryStop, script: "M141 S0\nM140 S0".into() });
+    show(ui);
+}
+
+fn finish(ui: &MainWindow, note: &str) {
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.job = None;
+        s.phase = Phase::Running;
+    });
     persist(None);
     ui.global::<Printer>().set_toast(note.into());
     show(ui);
+    crate::bridge::activity();
+}
+
+fn failed(ui: &MainWindow, reason: &str) {
+    S.with(|s| s.borrow_mut().phase = Phase::Failed);
+    ui.global::<Printer>().set_fault(format!("Сушка: {reason}. Проверьте нагрев камеры и стола.").into());
+    show(ui);
+}
+
+pub fn completed(ui: &MainWindow, tag: crate::link::ScriptTag, error: Option<String>) {
+    if !S.with(|s| {
+        matches!(
+            (&s.borrow().phase, tag),
+            (Phase::Starting, crate::link::ScriptTag::DryStart) | (Phase::Stopping, crate::link::ScriptTag::DryStop)
+        )
+    }) {
+        return;
+    }
+    if let Some(e) = error {
+        return failed(ui, &e);
+    }
+    S.with(|s| s.borrow_mut().confirmed = true);
+    tick(ui);
 }
 
 fn tick(ui: &MainWindow) {
     let Some(job) = S.with(|s| s.borrow().job) else { return };
-    if now() >= job.end() {
-        end(ui, true, "Сушка закончена, нагрев выключен");
-        crate::bridge::activity();
-        return;
+    let (ready, pending, expired, confirmed, off, at_target, failed_before) = S.with(|s| {
+        let s = s.borrow();
+        (
+            s.ready,
+            matches!(s.phase, Phase::Starting | Phase::Stopping),
+            now() - s.requested >= 30,
+            s.confirmed,
+            s.off,
+            s.at_target,
+            matches!(s.phase, Phase::Failed),
+        )
+    });
+    if ready && pending && confirmed && job.stopping && off {
+        return finish(ui, "Сушка завершена, нагрев выключен");
+    }
+    if ready && pending && confirmed && !job.stopping && at_target {
+        S.with(|s| s.borrow_mut().phase = Phase::Running);
+    } else if pending && expired {
+        return failed(ui, "нет подтверждения");
+    } else if ready && !pending && (!failed_before || !job.stopping) && (job.stopping || now() >= job.end()) {
+        return stop(ui);
     }
     show(ui);
 }
 
 pub fn on_state(ui: &MainWindow, st: &PrinterState) {
-    let Some(job) = S.with(|s| s.borrow().job) else { return };
+    let ready = st.dryer_targets_known
+        && st.ready()
+        && !st.print_state.is_empty()
+        && ui.global::<Printer>().get_control_enabled();
+    let job = S.with(|s| {
+        let mut s = s.borrow_mut();
+        s.ready = ready;
+        s.off = st.chamber.1 == 0.0 && st.bed.1 == 0.0;
+        s.at_target = s.job.is_some_and(|j| st.chamber.1 == j.temp as f32 && st.bed.1 == j.temp as f32);
+        s.job
+    });
+    let Some(job) = job else { return };
     if st.job_running() {
-        // A print started: its own temperatures win
-        end(ui, false, "Сушка прервана: началась печать");
-    } else if st.ready() && st.chamber.1 <= 0.0 && now() - job.start > GRACE_SECS {
-        end(ui, true, "Сушка прервана: нагрев камеры выключили");
+        finish(ui, "Сушка прервана: началась печать");
+    } else if ready
+        && S.with(|s| matches!(s.borrow().phase, Phase::Running))
+        && !job.stopping
+        && st.chamber.1 <= 0.0
+        && now() - job.start > GRACE_SECS
+    {
+        if st.bed.1 == 0.0 {
+            finish(ui, "Нагрев выключен");
+        } else {
+            stop(ui);
+        }
+    } else if ready {
+        tick(ui);
     }
 }
 
 fn show(ui: &MainWindow) {
     let d = ui.global::<Dryer>();
     let job = S.with(|s| s.borrow().job);
+    let label = S.with(|s| match s.borrow().phase {
+        Phase::Starting => "Включаем нагрев…",
+        Phase::Stopping => "Выключаем нагрев…",
+        Phase::Failed => "Проверьте нагрев",
+        Phase::Running => "",
+    });
+    d.set_pending(S.with(|s| matches!(s.borrow().phase, Phase::Starting | Phase::Stopping)));
     d.set_active(job.is_some());
     let Some(job) = job else { return };
     let left = (job.end() - now()).max(0);
     let total = (job.minutes as i64 * 60).max(1);
     d.set_title(format!("{} · {}°", job.material.name(), job.temp).into());
-    d.set_remaining(format!("осталось {}", format_duration(left as f64)).into());
+    d.set_remaining(if label.is_empty() {
+        format!("осталось {}", format_duration(left as f64)).into()
+    } else {
+        label.into()
+    });
     d.set_until(clock_after(left as f64).into());
     d.set_progress((1.0 - left as f32 / total as f32).clamp(0.0, 1.0));
 }
 
 /// Snapshot mode: a drying job started 1 h 20 min ago.
 pub fn demo(ui: &MainWindow) {
-    let job = DryJob { material: Material::Pa, temp: 65, start: now() - 80 * 60, minutes: 10 * 60 };
+    let job = DryJob { stopping: false, material: Material::Pa, temp: 65, start: now() - 80 * 60, minutes: 10 * 60 };
     S.with(|s| s.borrow_mut().job = Some(job));
     choose(ui, job.material.index());
     show(ui);

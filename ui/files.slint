@@ -168,15 +168,15 @@ export component FilesPage inherits Rectangle {
             height: 100%;
         }
         VerticalLayout {
-            padding: 8px;
-            spacing: 8px;
+            padding: 6px;
+            spacing: 4px;
             HorizontalLayout {
                 spacing: 10px;
                 VerticalLayout {
                     alignment: start;
                     Thumb {
-                        width: 100px;
-                        height: 100px;
+                        width: 80px;
+                        height: 80px;
                         source: Printer.sel-thumb;
                         has-image: Printer.sel-has-thumb;
                     }
@@ -190,10 +190,14 @@ export component FilesPage inherits Rectangle {
                         font-size: 14px;
                         font-weight: 700;
                         // file names rarely have spaces
-                        wrap: char-wrap;
+                        wrap: word-wrap;
+                        max-height: 39px;
+                        overflow: elide;
                     }
                     Text {
                         text: Printer.sel-info;
+                        max-height: 38px;
+                        overflow: elide;
                         color: Theme.muted;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -260,7 +264,7 @@ export component FilesPage inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                height: 36px;
+                height: 38px;
                 spacing: 6px;
                 Btn {
                     text: "Назад";
@@ -270,7 +274,7 @@ export component FilesPage inherits Rectangle {
                 }
                 Btn {
                     text: Printer.job-running ? "Идёт печать" : "Печать";
-                    enabled: !Printer.job-running;
+                    enabled: Printer.can-start;
                     base: Theme.accent;
                     fg: Theme.on-accent;
                     clicked => {

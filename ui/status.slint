@@ -1,45 +1,56 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Printer, Dryer } from "printer.slint";
 import { Btn, TempTile, Bar, Card, Thumb } from "widgets.slint";
 
 // Klipper is not ready (shutdown, error, starting) or Moonraker is unreachable.
 component KlipperProblem inherits Card {
+    callback ask(string);
     VerticalLayout {
         padding: 10px;
         spacing: 8px;
         Text {
             text: Printer.state-text;
             color: Printer.state-kind == "standby" ? Theme.text : Theme.err;
-            font-size: 18px;
+            font-size: 21px;
             font-weight: 700;
         }
-        Text {
-            text: !Printer.connected ? "Moonraker не отвечает. Экран переподключится сам, как только он появится."
-                : Printer.klippy-message != "" ? Printer.klippy-message
-                : "Подождите, Klipper загружается.";
-            color: Theme.muted;
-            font-size: 12px;
-            wrap: word-wrap;
+        ScrollView {
             vertical-stretch: 1;
-            overflow: elide;
+            content-width: self.visible-width;
+            content-height: body.preferred-height;
+            mouse-drag-pan-enabled: true;
+            body := Text {
+                y: 0;
+                vertical-alignment: top;
+                height: self.preferred-height;
+                width: parent.width;
+                text: !Printer.connected ? "Moonraker не отвечает. Экран переподключится автоматически."
+                    : Printer.klippy-message != "" ? Printer.klippy-message : "Подождите, Klipper загружается.";
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
         }
         if Printer.connected: HorizontalLayout {
             height: 38px;
             spacing: 6px;
             Btn {
+                enabled: Printer.control-enabled;
                 text: "Перезапуск прошивки";
                 text-size: 13px;
                 base: Theme.accent;
                 fg: Theme.on-accent;
                 clicked => {
-                    Printer.firmware-restart();
+                    root.ask("fw");
                 }
             }
             Btn {
+                enabled: Printer.control-enabled;
                 text: "Перезапуск Klipper";
                 text-size: 13px;
                 clicked => {
-                    Printer.klipper-restart();
+                    root.ask("klipper");
                 }
             }
         }
@@ -48,8 +59,10 @@ component KlipperProblem inherits Card {
 
 export component StatusPage inherits VerticalLayout {
     callback ask-cancel();
+    callback ask(string);
     // "Напечатать снова" for the last print (asks first: the bed may not be empty)
     callback ask-reprint-last();
+    callback repeat-current();
     // The last print's card on the files page
     callback open-last();
     callback open-objects();
@@ -64,6 +77,7 @@ export component StatusPage inherits VerticalLayout {
     spacing: 6px;
 
     if !Printer.connected || !Printer.klippy-ready: KlipperProblem {
+        ask(kind) => { root.ask(kind); }
         vertical-stretch: 1;
     }
 
@@ -127,10 +141,11 @@ export component StatusPage inherits VerticalLayout {
                 vertical-stretch: 1;
             }
             HorizontalLayout {
-                height: 34px;
+                height: 38px;
                 spacing: 6px;
                 Btn {
                     text: "Остановить";
+                    enabled: Printer.can-control && !Dryer.pending;
                     text-size: 13px;
                     base: Theme.danger;
                     clicked => {
@@ -175,7 +190,7 @@ export component StatusPage inherits VerticalLayout {
                 Text {
                     text: "Последняя печать";
                     color: Theme.muted;
-                    font-size: 11px;
+                    font-size: 12px;
                 }
                 Text {
                     text: Printer.last-title;
@@ -195,17 +210,18 @@ export component StatusPage inherits VerticalLayout {
                 Text {
                     text: Printer.last-detail;
                     color: Theme.muted;
-                    font-size: 11px;
+                    font-size: 12px;
                     wrap: word-wrap;
                 }
                 Rectangle {
                     vertical-stretch: 1;
                 }
                 if Printer.last-exists: HorizontalLayout {
-                    height: 34px;
+                    height: 38px;
                     spacing: 6px;
                     Btn {
                         text: "Напечатать снова";
+                        enabled: Printer.can-start;
                         text-size: 13px;
                         base: Theme.accent;
                         fg: Theme.on-accent;
@@ -234,10 +250,10 @@ export component StatusPage inherits VerticalLayout {
             spacing: 6px;
 
             HorizontalLayout {
-                height: 66px;
+                height: Printer.job-running ? 88px : 63px;
                 spacing: 8px;
                 if Printer.job-active: Thumb {
-                    width: 66px;
+                    width: Printer.job-running ? 80px : 63px;
                     source: Printer.job-thumb;
                     has-image: Printer.job-has-thumb;
                     TouchArea {
@@ -264,7 +280,7 @@ export component StatusPage inherits VerticalLayout {
                         Text {
                             text: Printer.job-active ? round(Printer.progress * 100) + "%" : "";
                             color: Printer.finish-kind == "complete" ? Theme.ok : Theme.accent;
-                            font-size: 18px;
+                            font-size: 21px;
                             font-weight: 700;
                         }
                     }
@@ -275,18 +291,17 @@ export component StatusPage inherits VerticalLayout {
                         text: Printer.message != "" ? Printer.message
                             : Printer.prep != "" ? Printer.prep
                             : Printer.job-active && Printer.total-layers > 0 ? "Слой " + Printer.layer + " из " + Printer.total-layers
-                                + (Printer.job-running && Printer.speed-factor != 100 ? " · скорость " + Printer.speed-factor + "%" : "")
+                                + (Printer.job-running && Printer.speed-factor != 100 ? " · " + Printer.speed-factor + "%" : "") + (Printer.job-running ? " · прошло " + Printer.elapsed : "")
                             : "";
                         color: Printer.message != "" ? Theme.warn : Printer.prep != "" ? Theme.accent : Theme.muted;
-                        font-size: 11px;
+                        font-size: 12px;
                         overflow: elide;
                     }
-                    Text {
-                        text: Printer.job-running ? "Прошло " + Printer.elapsed + " · осталось " + Printer.remaining
-                            + (Printer.finish-at != "" ? " · конец в " + Printer.finish-at : "")
-                            : "";
-                        color: Theme.muted;
-                        font-size: 11px;
+                    if Printer.job-running: Text {
+                        text: "Осталось " + Printer.remaining + (Printer.finish-at != "" ? " · " + Printer.finish-at : "");
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 700;
                         overflow: elide;
                     }
                 }
@@ -298,9 +313,10 @@ export component StatusPage inherits VerticalLayout {
 
             // Running: print controls
             if Printer.job-running: HorizontalLayout {
-                height: 34px;
+                height: 38px;
                 spacing: 5px;
                 Btn {
+                    enabled: Printer.can-control;
                     text: Printer.state-kind == "paused" ? "Продолжить" : "Пауза";
                     text-size: 13px;
                     clicked => {
@@ -312,6 +328,7 @@ export component StatusPage inherits VerticalLayout {
                     }
                 }
                 Btn {
+                    enabled: Printer.can-control;
                     text: "Отмена";
                     text-size: 13px;
                     base: Theme.danger;
@@ -328,7 +345,8 @@ export component StatusPage inherits VerticalLayout {
                     }
                 }
                 Btn {
-                    text: "Тюнинг";
+                    enabled: Printer.can-adjust;
+                    text: "Настроить";
                     text-size: 13px;
                     clicked => {
                         root.open-tune();
@@ -346,19 +364,21 @@ export component StatusPage inherits VerticalLayout {
                     wrap: word-wrap;
                 }
                 HorizontalLayout {
-                    height: 34px;
+                    height: 38px;
                     spacing: 6px;
                     Btn {
                         text: "Напечатать снова";
+                        enabled: Printer.can-start;
                         text-size: 13px;
                         base: Theme.accent;
                         fg: Theme.on-accent;
                         clicked => {
-                            Printer.reprint();
+                            root.repeat-current();
                         }
                     }
                     Btn {
-                        text: "Убрать";
+                        text: "Закрыть";
+                        enabled: Printer.can-control;
                         text-size: 13px;
                         clicked => {
                             Printer.clear-job();

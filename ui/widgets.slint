@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Screen } from "printer.slint";
+import { Screen, Printer } from "printer.slint";
 
 export component Btn inherits Rectangle {
     in property <string> text;
@@ -37,6 +37,7 @@ export component Btn inherits Rectangle {
 }
 
 export component TempTile inherits Rectangle {
+    property <bool> enabled: Printer.can-adjust;
     in property <string> title;
     in property <float> current;
     in property <float> target;
@@ -48,6 +49,7 @@ export component TempTile inherits Rectangle {
     touch := TouchArea {
         width: 100%;
         height: 100%;
+        enabled: root.enabled;
         clicked => {
             Screen.activity();
             root.clicked();
@@ -102,6 +104,8 @@ export component Bar inherits Rectangle {
 }
 
 export component IconBtn inherits Rectangle {
+    in property <bool> enabled: true;
+    opacity: root.enabled ? 1 : 0.4;
     in property <string> icon;
     in property <bool> active;
     callback clicked();
@@ -125,6 +129,7 @@ export component IconBtn inherits Rectangle {
     touch := TouchArea {
         width: 100%;
         height: 100%;
+        enabled: root.enabled;
         clicked => {
             Screen.activity();
             root.clicked();

@@ -130,15 +130,15 @@ impl Display {
         change(&mut s);
         self.settings.set(s);
         self.last_activity.set(Instant::now());
-        if !self.sleeping.get() {
-            if let Some(b) = &self.backlight {
-                b.set_percent(s.brightness);
-            }
+        if !self.sleeping.get()
+            && let Some(b) = &self.backlight
+        {
+            b.set_percent(s.brightness);
         }
-        if let Some(p) = &self.settings_path {
-            if let Err(e) = settings::save(p, &s) {
-                log::warn!("saving {}: {e}", p.display());
-            }
+        if let Some(p) = &self.settings_path
+            && let Err(e) = settings::save(p, &s)
+        {
+            log::warn!("saving {}: {e}", p.display());
         }
         self.show_settings();
     }

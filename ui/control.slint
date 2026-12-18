@@ -5,7 +5,8 @@ import { Btn, Card } from "widgets.slint";
 export component ControlPage inherits HorizontalLayout {
     in-out property <float> step: 10;
     // nothing printing and no homing still under way (moves would queue up behind it)
-    property <bool> free: !Printer.job-running && Printer.busy == "";
+    callback fans();
+    property <bool> free: Printer.can-start;
 
     function jog(axis: string, dist: float) {
         Printer.gcode("G91\nG1 " + axis + dist + " F" + (axis == "Z" ? 600 : 6000) + "\nG90");
@@ -130,6 +131,10 @@ export component ControlPage inherits HorizontalLayout {
                 font-size: 11px;
                 overflow: elide;
             }
+            Btn {
+                text: "Вентиляторы";
+                clicked => { root.fans(); }
+            }
             Text {
                 text: "Преднагрев";
                 color: Theme.muted;
@@ -151,7 +156,6 @@ export component ControlPage inherits HorizontalLayout {
                         Printer.gcode("M104 S260\nM140 S90\nM141 S55");
                     }
                 }
-                // The start temperatures of the PA prints on this printer (POEHALI H=270 B=105 C=55)
                 Btn {
                     text: "PA";
                     enabled: root.free;
@@ -168,7 +172,8 @@ export component ControlPage inherits HorizontalLayout {
                 }
             }
             Btn {
-                text: "Моторы выкл";
+                text: "Отключить моторы";
+                text-size: 13px;
                 enabled: root.free;
                 clicked => {
                     Printer.gcode("M84");

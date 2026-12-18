@@ -1,0 +1,111 @@
+import { Printer, Task, Runout } from "printer.slint";
+import { Theme } from "theme.slint";
+import { Btn } from "widgets.slint";
+import { StopButton } from "alerts.slint";
+import { StepList } from "steps.slint";
+
+export component RunoutPanel inherits Rectangle {
+    callback stop();
+    callback cancel();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.bg;
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+    VerticalLayout {
+        padding: 8px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                vertical-alignment: center;
+                text: "Нет пластика";
+                color: Theme.warn;
+                font-size: 18px;
+                font-weight: 700;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: Runout.info;
+                overflow: elide;
+                color: Theme.muted;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            StopButton { clicked => { root.stop(); } }
+        }
+        StepList {
+            steps: Runout.steps;
+        }
+        Text {
+            text: Runout.hint;
+            max-height: 48px;
+            overflow: elide;
+            color: Runout.hint-warn ? Theme.warn : Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        HorizontalLayout {
+            height: 38px;
+            spacing: 6px;
+            Btn {
+                text: "Отменить печать";
+                enabled: Printer.can-control;
+                base: Theme.danger;
+                clicked => {
+                    root.cancel();
+                }
+            }
+            if Runout.step == "unload": Btn {
+                text: Runout.busy ? "Выгружаю…" : "Выгрузить остаток";
+                enabled: !Runout.busy && Printer.can-control;
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Runout.unload();
+                }
+            }
+            if Runout.step == "unload" && !Runout.busy: Btn {
+                text: "Уже вынут";
+                clicked => {
+                    Runout.skip-unload();
+                }
+            }
+            if Runout.step == "insert": Btn {
+                text: "Загрузить";
+                enabled: Printer.can-control && Printer.filament-detected;
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Runout.load();
+                }
+            }
+            if Runout.step == "load": Btn {
+                text: "Загружаю…";
+                enabled: false;
+            }
+            if Runout.step == "check": Btn {
+                text: Runout.busy ? "Выдавливаю…" : "Ещё 30 мм";
+                enabled: !Runout.busy && Printer.can-control;
+                clicked => {
+                    Runout.more();
+                }
+            }
+            if Runout.step == "check" || Runout.step == "resume": Btn {
+                text: Runout.step == "resume" ? "Продолжаю…" : "Продолжить печать";
+                enabled: Printer.can-control && Runout.step == "check" && !Runout.busy && Printer.filament-detected;
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => {
+                    Runout.resume();
+                }
+            }
+        }
+    }
+}

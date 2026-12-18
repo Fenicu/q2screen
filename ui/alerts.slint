@@ -1,0 +1,55 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Printer } from "printer.slint";
+import { Btn } from "widgets.slint";
+
+export component StopButton inherits Btn {
+    width: 72px;
+    height: 34px;
+    text: "СТОП";
+    base: Theme.danger;
+    enabled: Printer.control-enabled && Printer.connected;
+}
+
+export component FaultDialog inherits Rectangle {
+    callback stop();
+    width: 100%;
+    height: 100%;
+    background: Theme.bg;
+    TouchArea {}
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            Text {
+                text: "Проверьте принтер";
+                color: Theme.warn;
+                font-size: 18px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            StopButton { clicked => { root.stop(); } }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: body.preferred-height;
+            mouse-drag-pan-enabled: true;
+            body := Text {
+                y: 0;
+                vertical-alignment: top;
+                height: self.preferred-height;
+                text: Printer.fault;
+                width: parent.width;
+                color: Theme.text;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+        }
+        Btn {
+            height: 42px;
+            text: "Закрыть";
+            clicked => { Printer.fault = ""; }
+        }
+    }
+}

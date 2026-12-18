@@ -37,14 +37,13 @@ pub enum TouchEvent {
 
 /// The first I2C touchscreen under /dev/input/by-path.
 pub fn find_device() -> Option<PathBuf> {
-    std::fs::read_dir("/dev/input/by-path")
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .find(|p| {
-            let s = p.to_string_lossy();
-            s.contains("i2c") && s.ends_with("-event")
-        })
+    if let Some(path) = std::env::var_os("Q2SCREEN_TOUCH") {
+        return std::fs::File::open(&path).ok().map(|_| path.into());
+    }
+    std::fs::read_dir("/dev/input/by-path").ok()?.flatten().map(|e| e.path()).find(|p| {
+        let s = p.to_string_lossy();
+        s.contains("i2c") && s.ends_with("-event")
+    })
 }
 
 #[repr(C)]
@@ -95,7 +94,7 @@ pub fn spawn(path: &Path, cal: TouchCalibration, on_event: Arc<dyn Fn(TouchEvent
                     }
                     Ok(n) => n,
                 };
-                for ev in buf[..n].chunks_exact(EVENT_SIZE) {
+                for ev in buf[..n].as_chunks::<EVENT_SIZE>().0 {
                     let ty = u16::from_ne_bytes([ev[16], ev[17]]);
                     let code = u16::from_ne_bytes([ev[18], ev[19]]);
                     let value = i32::from_ne_bytes([ev[20], ev[21], ev[22], ev[23]]);
@@ -152,7 +151,10 @@ impl Reader {
                 // Calibration aid: every tap is logged in raw and screen coordinates.
                 log::info!(
                     "tap raw ({}, {}) -> screen ({:.0}, {:.0})",
-                    self.down_raw.0, self.down_raw.1, self.last.0, self.last.1
+                    self.down_raw.0,
+                    self.down_raw.1,
+                    self.last.0,
+                    self.last.1
                 );
                 Some(TouchEvent::Up(self.last.0, self.last.1))
             }

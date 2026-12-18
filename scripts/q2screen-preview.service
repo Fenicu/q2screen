@@ -1,0 +1,13 @@
+[Unit]
+Description=q2screen temporary read-only preview
+Conflicts=makerbase-client.service q2screen.service
+After=makerbase-client.service q2screen.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/q2screen
+UMask=0077
+RuntimeMaxSec=180
+TimeoutStopSec=5
+ExecStart=/usr/bin/taskset -c 0 /run/q2screen-preview/q2screen --view-only --settings /run/q2screen-preview/settings.json
+ExecStopPost=/bin/systemctl --no-block start makerbase-client.service

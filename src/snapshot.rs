@@ -1,6 +1,7 @@
 //! `--snapshot out.png`: render one frame with the software renderer (as on the printer)
 //! and save it, without any display. Works with live Moonraker data or `--mock`.
 
+use anyhow::Context;
 use std::rc::Rc;
 
 use anyhow::anyhow;
@@ -38,7 +39,11 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
                     log::warn!("snapshot without printer data: {e:#}");
                     vec![]
                 });
-            v.push(Update::Net(NetInfo { available: false, reason: opts.net_unavailable_text(), ..Default::default() }));
+            v.push(Update::Net(NetInfo {
+                available: false,
+                reason: opts.net_unavailable_text(),
+                ..Default::default()
+            }));
             v
         }
     };
@@ -68,7 +73,29 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
     if let Some(t) = &opts.toast {
         bridge::apply(&ui, Update::Toast(t.clone()));
     }
-    ui.set_page(opts.page);
+    ui.set_page(
+        *[
+            crate::Page::Status,
+            crate::Page::Files,
+            crate::Page::Filament,
+            crate::Page::Motion,
+            crate::Page::Fans,
+            crate::Page::Network,
+            crate::Page::System,
+            crate::Page::Objects,
+            crate::Page::Tune,
+            crate::Page::Drying,
+            crate::Page::Calibration,
+            crate::Page::Stats,
+        ]
+        .get(opts.page as usize)
+        .context("page must be 0..11")?,
+    );
+    // Put the lock in place first, then simulate opening a dialog on the locked screen.
+    if opts.lock {
+        crate::lock::init(&ui, Some([1, 2, 3, 4]));
+        ui.global::<crate::Lock>().set_entered(2);
+    }
     if let Some(c) = &opts.confirm {
         let (kind, arg) = c.split_once(':').unwrap_or((c, ""));
         ui.set_confirm_arg(arg.into());
@@ -96,10 +123,6 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
     }
     ui.global::<Screen>().set_sleeping(opts.sleep);
     ui.set_preview(opts.preview);
-    if opts.lock {
-        crate::lock::init(&ui, Some([1, 2, 3, 4]));
-        ui.global::<crate::Lock>().set_entered(2);
-    }
     if opts.dry {
         crate::dryer::demo(&ui);
         // The demo printer doesn't heat: show the chamber and bed on their way to 65°

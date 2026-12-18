@@ -66,7 +66,7 @@ export component ChangeDialog inherits Rectangle {
     VerticalLayout {
         padding: 8px;
         padding-top: 2px;
-        spacing: 6px;
+        spacing: 4px;
 
         HorizontalLayout {
             height: 22px;
@@ -153,7 +153,7 @@ export component ChangeDialog inherits Rectangle {
             }
             Text {
                 text: Printer.filament-detected
-                    ? "Принтер нагреет сопло, отрежет пруток и вытянет его. Потом попросит вставить новый."
+                    ? "Сопло нагреется. Принтер отрежет и вытянет старый пруток."
                     : "Принтер нагреет сопло и загрузит пруток, как только вы его вставите.";
                 color: Theme.muted;
                 font-size: 11px;
@@ -233,6 +233,7 @@ export component ChangeDialog inherits Rectangle {
             }
             if root.step == "setup": Btn {
                 text: "Начать";
+                enabled: Printer.can-control && !Printer.job-running && Printer.busy == "";
                 base: Theme.accent;
                 fg: Theme.on-accent;
                 clicked => {

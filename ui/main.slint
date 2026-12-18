@@ -1,8 +1,10 @@
+import { TaskPanel } from "taskpanel.slint";
+import { RunoutPanel } from "runoutpanel.slint";
 import "../assets/fonts/NotoSans-Regular.ttf";
 import "../assets/fonts/NotoSans-Bold.ttf";
 import { Theme } from "theme.slint";
-import { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout } from "printer.slint";
-import { StepList } from "steps.slint";
+import { Page, Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout } from "printer.slint";
+import { FaultDialog, StopButton } from "alerts.slint";
 import { Btn, IconBtn } from "widgets.slint";
 import { StatusPage } from "status.slint";
 import { FilesPage } from "files.slint";
@@ -20,7 +22,7 @@ import { CalibPage } from "calib.slint";
 import { StatsPage } from "stats.slint";
 import { Icons } from "icons.slint";
 
-export { Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout }
+export { Page, Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout }
 
 component NavItem inherits Rectangle {
     // SVG path commands on a 24×24 grid (see icons.slint)
@@ -28,7 +30,8 @@ component NavItem inherits Rectangle {
     in property <bool> active;
     callback clicked();
 
-    height: 34px;
+    in property <string> label;
+    height: 48px;
     border-radius: Theme.radius;
     background: root.active ? Theme.card2 : touch.pressed ? Theme.card : transparent;
     Rectangle {
@@ -41,7 +44,7 @@ component NavItem inherits Rectangle {
     }
     Path {
         x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
+        y: 4px;
         width: 24px;
         height: 24px;
         viewbox-width: 24;
@@ -50,6 +53,14 @@ component NavItem inherits Rectangle {
         fill: transparent;
         stroke: root.active ? Theme.accent : Theme.muted;
         stroke-width: 2px;
+    }
+    Text {
+        y: 29px;
+        width: 100%;
+        text: root.label;
+        font-size: 10px;
+        horizontal-alignment: center;
+        color: root.active ? Theme.accent : Theme.text;
     }
     touch := TouchArea {
         width: 100%;
@@ -62,9 +73,7 @@ component NavItem inherits Rectangle {
 }
 
 export component MainWindow inherits Window {
-    // 0 status, 1 files, 2 filament, 3 motion, 4 fans, 5 network, 6 system, 7 objects, 8 tune,
-    // 9 drying, 10 calibration, 11 statistics
-    in-out property <int> page: 0;
+    in-out property <Page> page: Page.status;
     // Full-screen thumbnail of the model being printed
     in-out property <bool> preview;
     // "", cancel, estop, fw, klipper, exclude, forget
@@ -152,59 +161,50 @@ export component MainWindow inherits Window {
 
         // Navigation rail
         VerticalLayout {
-            width: 44px;
-            spacing: 3px;
+            width: 60px;
+            spacing: 5px;
+            opacity: Change.step == "" ? 1 : 0;
             alignment: start;
             NavItem {
                 icon: Icons.home;
-                active: root.page == 0 || root.page == 7 || root.page == 8;
+                label: "Главная";
+                active: root.page == Page.status || root.page == Page.objects || root.page == Page.tune;
                 clicked => {
-                    root.page = 0;
+                    root.page = Page.status;
                 }
             }
             NavItem {
                 icon: Icons.files;
-                active: root.page == 1;
+                label: "Файлы";
+                active: root.page == Page.files;
                 clicked => {
-                    root.page = 1;
+                    root.page = Page.files;
                     root.files-detail = false;
                     Printer.refresh-files();
                 }
             }
             NavItem {
                 icon: Icons.filament;
-                active: root.page == 2 || root.page == 9;
+                label: "Пластик";
+                active: root.page == Page.filament || root.page == Page.drying;
                 clicked => {
-                    root.page = 2;
+                    root.page = Page.filament;
                 }
             }
             NavItem {
                 icon: Icons.motion;
-                active: root.page == 3;
+                label: "Движение";
+                active: root.page == Page.motion || root.page == Page.fans;
                 clicked => {
-                    root.page = 3;
-                }
-            }
-            NavItem {
-                icon: Icons.fan;
-                active: root.page == 4;
-                clicked => {
-                    root.page = 4;
-                }
-            }
-            NavItem {
-                icon: Icons.wifi;
-                active: root.page == 5;
-                clicked => {
-                    root.page = 5;
-                    Net.refresh();
+                    root.page = Page.motion;
                 }
             }
             NavItem {
                 icon: Icons.system;
-                active: root.page == 6 || root.page == 10 || root.page == 11;
+                label: "Система";
+                active: root.page == Page.network || root.page == Page.system || root.page == Page.calibration || root.page == Page.stats;
                 clicked => {
-                    root.page = 6;
+                    root.page = Page.system;
                 }
             }
         }
@@ -214,7 +214,7 @@ export component MainWindow inherits Window {
 
             // Header
             HorizontalLayout {
-                height: 26px;
+                height: 34px;
                 spacing: 6px;
                 // A command from the screen is running: say what; a tap opens the job's steps
                 Rectangle {
@@ -265,14 +265,16 @@ export component MainWindow inherits Window {
                 }
                 IconBtn {
                     icon: Icons.bulb;
+                    enabled: Printer.can-control;
                     active: Printer.light-on;
                     clicked => {
                         Printer.set-light(!Printer.light-on);
                     }
                 }
                 Btn {
-                    width: 62px;
-                    min-height: 26px;
+                    width: 72px;
+                    min-height: 34px;
+                    enabled: Printer.control-enabled && Printer.connected;
                     text: "СТОП";
                     text-size: 13px;
                     base: Theme.danger;
@@ -285,17 +287,23 @@ export component MainWindow inherits Window {
             // Page
             Rectangle {
                 vertical-stretch: 1;
-                if root.page == 0: StatusPage {
+                if root.page == Page.status: StatusPage {
                     width: 100%;
                     height: 100%;
                     open-preview => {
                         root.preview = true;
                     }
                     open-dryer => {
-                        root.page = 9;
+                        root.page = Page.drying;
                     }
+                    ask(kind) => { root.confirm = kind; }
                     ask-cancel => {
                         root.confirm = "cancel";
+                    }
+                    repeat-current => {
+                        root.confirm-arg = Printer.filename;
+                        root.confirm-label = Printer.filename;
+                        root.confirm = "reprint";
                     }
                     ask-reprint-last => {
                         root.confirm-arg = Printer.last-path;
@@ -305,13 +313,13 @@ export component MainWindow inherits Window {
                     open-last => {
                         Printer.select-file(Printer.last-path);
                         root.files-detail = true;
-                        root.page = 1;
+                        root.page = Page.files;
                     }
                     open-objects => {
-                        root.page = 7;
+                        root.page = Page.objects;
                     }
                     open-tune => {
-                        root.page = 8;
+                        root.page = Page.tune;
                     }
                     edit-temp(heater) => {
                         root.temp-value = heater == "nozzle" ? round(Printer.nozzle-target)
@@ -320,46 +328,47 @@ export component MainWindow inherits Window {
                         root.temp-heater = heater;
                     }
                 }
-                if root.page == 1: FilesPage {
+                if root.page == Page.files: FilesPage {
                     width: 100%;
                     height: 100%;
                     detail <=> root.files-detail;
                     // Print started: go to the main screen to watch it
                     started => {
-                        root.page = 0;
+                        root.page = Page.status;
                     }
                 }
-                if root.page == 2: FilamentPage {
+                if root.page == Page.filament: FilamentPage {
                     width: 100%;
                     height: 100%;
                     open-dryer => {
-                        root.page = 9;
+                        root.page = Page.drying;
                     }
                 }
-                if root.page == 9: DryerPage {
+                if root.page == Page.drying: DryerPage {
                     width: 100%;
                     height: 100%;
                 }
-                if root.page == 10: CalibPage {
+                if root.page == Page.calibration: CalibPage {
                     width: 100%;
                     height: 100%;
                     ask(kind) => {
                         root.confirm = kind;
                     }
                 }
-                if root.page == 11: StatsPage {
+                if root.page == Page.stats: StatsPage {
                     width: 100%;
                     height: 100%;
                 }
-                if root.page == 3: ControlPage {
+                if root.page == Page.motion: ControlPage {
+                    fans => { root.page = Page.fans; }
                     width: 100%;
                     height: 100%;
                 }
-                if root.page == 4: FansPage {
+                if root.page == Page.fans: FansPage {
                     width: 100%;
                     height: 100%;
                 }
-                if root.page == 5: NetworkPage {
+                if root.page == Page.network: NetworkPage {
                     width: 100%;
                     height: 100%;
                     open-password(ssid) => {
@@ -371,7 +380,7 @@ export component MainWindow inherits Window {
                         root.confirm = "forget";
                     }
                 }
-                if root.page == 6: SystemPage {
+                if root.page == Page.system: SystemPage {
                     width: 100%;
                     height: 100%;
                     ask(kind) => {
@@ -379,25 +388,25 @@ export component MainWindow inherits Window {
                     }
                     open(page) => {
                         root.page = page;
-                        if (page == 10) {
+                        if (page == Page.network) { Net.refresh(); } else if (page == Page.calibration) {
                             Calib.refresh();
-                        } else if (page == 11) {
+                        } else if (page == Page.stats) {
                             Stats.refresh();
                         }
                     }
                 }
-                if root.page == 8: TunePage {
+                if root.page == Page.tune: TunePage {
                     width: 100%;
                     height: 100%;
                     back => {
-                        root.page = 0;
+                        root.page = Page.status;
                     }
                 }
-                if root.page == 7: ObjectsPage {
+                if root.page == Page.objects: ObjectsPage {
                     width: 100%;
                     height: 100%;
                     back => {
-                        root.page = 0;
+                        root.page = Page.status;
                     }
                     ask-exclude(name, title) => {
                         root.confirm-arg = name;
@@ -412,7 +421,7 @@ export component MainWindow inherits Window {
     // Keep the network status fresh while its page is open
     Timer {
         interval: 5s;
-        running: root.page == 5 && !Screen.sleeping;
+        running: root.page == Page.network && !Screen.sleeping;
         triggered => {
             Net.refresh();
         }
@@ -421,16 +430,16 @@ export component MainWindow inherits Window {
     // Filament change: below the header, so STOP stays in reach while the macros run
     if Change.step != "": ChangeDialog {
         x: 0;
-        y: 36px;
+        y: 42px;
         width: parent.width;
-        height: parent.height - 36px;
+        height: parent.height - 42px;
     }
 
     // Toast: below the header, so it never covers the STOP button or the print controls
     if Printer.toast != "": Rectangle {
-        x: 56px;
-        y: 38px;
-        width: parent.width - 64px;
+        x: 72px;
+        y: 46px;
+        width: parent.width - 80px;
         height: 30px;
         background: #000000d8;
         border-radius: 15px;
@@ -456,160 +465,13 @@ export component MainWindow inherits Window {
 
     // Filament ran out (src/runout.rs): guided unload, insert, load and resume; it stays until
     // the print goes on or is cancelled, also once the sensor sees the new strand
-    if Runout.active: Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Theme.bg;
-        TouchArea {
-            width: 100%;
-            height: 100%;
-        }
-        VerticalLayout {
-            padding: 10px;
-            spacing: 6px;
-            HorizontalLayout {
-                Text {
-                    text: "Закончился пластик";
-                    color: Theme.warn;
-                    font-size: 18px;
-                    font-weight: 700;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: Runout.info;
-                    color: Theme.muted;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-            }
-            StepList {
-                steps: Runout.steps;
-            }
-            Text {
-                text: Runout.hint;
-                color: Runout.hint-warn ? Theme.warn : Theme.muted;
-                font-size: 12px;
-                wrap: word-wrap;
-            }
-            Rectangle {
-                vertical-stretch: 1;
-            }
-            HorizontalLayout {
-                height: 38px;
-                spacing: 6px;
-                Btn {
-                    text: "Отменить печать";
-                    base: Theme.danger;
-                    clicked => {
-                        root.confirm = "cancel";
-                    }
-                }
-                if Runout.step == "unload": Btn {
-                    text: Runout.busy ? "Выгружаю…" : "Выгрузить остаток";
-                    enabled: !Runout.busy;
-                    base: Theme.accent;
-                    fg: Theme.on-accent;
-                    clicked => {
-                        Runout.unload();
-                    }
-                }
-                if Runout.step == "unload" && !Runout.busy: Btn {
-                    text: "Уже вынут";
-                    clicked => {
-                        Runout.skip-unload();
-                    }
-                }
-                if Runout.step == "insert": Btn {
-                    text: "Загрузить";
-                    enabled: Printer.filament-detected;
-                    base: Theme.accent;
-                    fg: Theme.on-accent;
-                    clicked => {
-                        Runout.load();
-                    }
-                }
-                if Runout.step == "load": Btn {
-                    text: "Загружаю…";
-                    enabled: false;
-                }
-                if Runout.step == "check": Btn {
-                    text: Runout.busy ? "Выдавливаю…" : "Ещё 30 мм";
-                    enabled: !Runout.busy;
-                    clicked => {
-                        Runout.more();
-                    }
-                }
-                if Runout.step == "check" || Runout.step == "resume": Btn {
-                    text: Runout.step == "resume" ? "Продолжаю…" : "Продолжить печать";
-                    enabled: Runout.step == "check" && !Runout.busy && Printer.filament-detected;
-                    base: Theme.accent;
-                    fg: Theme.on-accent;
-                    clicked => {
-                        Runout.resume();
-                    }
-                }
-            }
-        }
+    if Runout.active && Printer.control-enabled: RunoutPanel {
+        stop => { root.confirm = "estop"; }
+        cancel => { root.confirm = "cancel"; }
     }
 
-    // A longer job (nozzle wipe, calibration) step by step; «Скрыть» leaves it running
-    if Task.active && Task.shown: Rectangle {
-        width: 100%;
-        height: 100%;
-        background: Theme.bg;
-        TouchArea {
-            width: 100%;
-            height: 100%;
-        }
-        VerticalLayout {
-            padding: 10px;
-            spacing: 6px;
-            HorizontalLayout {
-                Text {
-                    text: Task.title;
-                    color: Task.state == "failed" ? Theme.err : Task.state == "done" ? Theme.ok : Theme.text;
-                    font-size: 18px;
-                    font-weight: 700;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                Text {
-                    text: Task.info;
-                    color: Theme.muted;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-            }
-            StepList {
-                steps: Task.steps;
-            }
-            Text {
-                text: Task.hint;
-                color: Task.state == "failed" ? Theme.err : Theme.muted;
-                font-size: 12px;
-                wrap: word-wrap;
-                vertical-stretch: 1;
-                vertical-alignment: top;
-            }
-            HorizontalLayout {
-                height: 38px;
-                spacing: 6px;
-                if Task.state == "running": Btn {
-                    text: "Скрыть";
-                    clicked => {
-                        Task.shown = false;
-                    }
-                }
-                if Task.state != "running": Btn {
-                    text: "Готово";
-                    base: Theme.accent;
-                    fg: Theme.on-accent;
-                    clicked => {
-                        Task.close();
-                    }
-                }
-            }
-        }
+    if Task.active && Task.shown: TaskPanel {
+        stop => { root.confirm = "estop"; }
     }
 
     // Model being printed, full screen; a tap anywhere or the cross closes it
@@ -625,6 +487,7 @@ export component MainWindow inherits Window {
                 root.preview = false;
             }
         }
+        StopButton { x: 6px; y: 6px; clicked => { root.confirm = "estop"; } }
         Image {
             x: 8px;
             y: 8px;
@@ -735,6 +598,7 @@ export component MainWindow inherits Window {
                 }
                 if Lock.mode == "unlock": Btn {
                     height: 40px;
+                    enabled: Printer.control-enabled && Printer.connected;
                     text: "СТОП";
                     text-size: 15px;
                     base: Theme.danger;
@@ -775,57 +639,8 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Confirmation
-    if root.confirm != "": Rectangle {
-        width: 100%;
-        height: 100%;
-        background: #000000b0;
-        TouchArea {
-            width: 100%;
-            height: 100%;
-        }
-        Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            width: 340px;
-            height: 146px;
-            background: Theme.card;
-            border-radius: 10px;
-            VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
-                Text {
-                    text: root.confirm-text;
-                    color: Theme.text;
-                    font-size: 15px;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    vertical-stretch: 1;
-                }
-                HorizontalLayout {
-                    height: 38px;
-                    spacing: 10px;
-                    Btn {
-                        text: "Нет";
-                        clicked => {
-                            root.confirm = "";
-                        }
-                    }
-                    Btn {
-                        text: "Да";
-                        base: Theme.danger;
-                        clicked => {
-                            root.do-confirm();
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // Wi-Fi password
-    if root.wifi-ssid != "": Rectangle {
+    if root.wifi-ssid != "" && !Lock.locked: Rectangle {
         width: 100%;
         height: 100%;
         background: Theme.bg;
@@ -837,7 +652,7 @@ export component MainWindow inherits Window {
             padding: 6px;
             spacing: 5px;
             HorizontalLayout {
-                height: 28px;
+                height: 34px;
                 spacing: 6px;
                 Text {
                     text: "Пароль для «" + root.wifi-ssid + "»";
@@ -847,6 +662,7 @@ export component MainWindow inherits Window {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                StopButton { clicked => { root.confirm = "estop"; } }
                 Btn {
                     width: 78px;
                     text: "Отмена";
@@ -892,7 +708,7 @@ export component MainWindow inherits Window {
     }
 
     // Temperature
-    if root.temp-heater != "": Rectangle {
+    if root.temp-heater != "" && !Lock.locked: Rectangle {
         width: 100%;
         height: 100%;
         background: Theme.bg;
@@ -904,7 +720,7 @@ export component MainWindow inherits Window {
             padding: 8px;
             spacing: 8px;
             HorizontalLayout {
-                height: 26px;
+                height: 34px;
                 spacing: 6px;
                 Text {
                     text: root.temp-title + ": сейчас " + round(root.temp-current) + "°";
@@ -921,6 +737,7 @@ export component MainWindow inherits Window {
                     font-size: 12px;
                     vertical-alignment: center;
                 }
+                StopButton { clicked => { root.confirm = "estop"; } }
             }
             HorizontalLayout {
                 height: 70px;
@@ -989,12 +806,78 @@ export component MainWindow inherits Window {
                     }
                 }
                 Btn {
+                    enabled: Printer.can-adjust;
                     text: "Установить";
                     base: Theme.accent;
                     fg: Theme.on-accent;
                     clicked => {
                         Printer.set-temp(root.temp-heater, root.temp-value);
                         root.temp-heater = "";
+                    }
+                }
+            }
+        }
+    }
+
+    if Printer.fault != "" && !Lock.locked: FaultDialog {
+        stop => { root.confirm = "estop"; }
+    }
+
+    // Confirmation
+    if root.confirm != "" && (!Lock.locked || root.confirm == "estop"): Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000b0;
+        TouchArea {
+            width: 100%;
+            height: 100%;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 340px;
+            height: 182px;
+            background: Theme.card;
+            border-radius: 10px;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+                Text {
+                    text: root.confirm-text;
+                    overflow: elide;
+                    color: Theme.text;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    height: 38px;
+                    spacing: 10px;
+                    Btn {
+                        text: root.confirm == "cancel" ? "Не отменять" : "Назад";
+                        clicked => {
+                            root.confirm = "";
+                        }
+                    }
+                    Btn {
+                        property <bool> normal: root.confirm == "reprint" || root.confirm.starts-with("cal-");
+                        text: root.confirm == "cancel" ? "Отменить печать"
+                            : root.confirm == "estop" ? "Остановить"
+                            : root.confirm == "reprint" ? "Печатать"
+                            : root.confirm == "exclude" ? "Исключить"
+                            : root.confirm == "forget" ? "Забыть"
+                            : root.confirm == "cal-save" ? "Сохранить"
+                            : self.normal ? "Начать" : "Перезапустить";
+                        text-size: 13px;
+                        enabled: root.confirm == "forget" || (self.normal ? Printer.can-start
+                            : Printer.control-enabled && Printer.connected);
+                        base: self.normal ? Theme.accent : Theme.danger;
+                        fg: self.normal ? Theme.on-accent : Theme.text;
+                        clicked => {
+                            root.do-confirm();
+                        }
                     }
                 }
             }

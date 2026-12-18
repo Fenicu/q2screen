@@ -120,6 +120,7 @@ export component ObjectsPage inherits HorizontalLayout {
                                 width: 86px;
                                 height: 28px;
                                 text: "Исключить";
+                                enabled: Printer.can-control && Printer.job-running;
                                 text-size: 12px;
                                 base: Theme.danger;
                                 clicked => {

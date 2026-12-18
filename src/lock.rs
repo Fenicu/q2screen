@@ -46,10 +46,10 @@ pub fn wire(ui: &MainWindow) {
     });
     let w = ui.as_weak();
     l.on_lock_now(move || {
-        if let Some(ui) = w.upgrade() {
-            if S.with(|s| s.borrow().pin.is_some()) {
-                lock(&ui);
-            }
+        if let Some(ui) = w.upgrade()
+            && S.with(|s| s.borrow().pin.is_some())
+        {
+            lock(&ui);
         }
     });
     let w = ui.as_weak();
@@ -66,10 +66,10 @@ pub fn wire(ui: &MainWindow) {
     });
     let w = ui.as_weak();
     l.on_cancel(move || {
-        if let Some(ui) = w.upgrade() {
-            if ui.global::<Lock>().get_mode() != "unlock" {
-                set_mode(&ui, "");
-            }
+        if let Some(ui) = w.upgrade()
+            && ui.global::<Lock>().get_mode() != "unlock"
+        {
+            set_mode(&ui, "");
         }
     });
 }
@@ -82,6 +82,13 @@ pub fn on_sleep(ui: &MainWindow) {
 }
 
 fn lock(ui: &MainWindow) {
+    ui.set_confirm("".into());
+    ui.set_confirm_arg("".into());
+    ui.set_confirm_label("".into());
+    ui.set_temp_heater("".into());
+    ui.set_wifi_ssid("".into());
+    ui.set_preview(false);
+    ui.global::<crate::Kb>().invoke_clear();
     ui.global::<Lock>().set_locked(true);
     set_mode(ui, "unlock");
 }

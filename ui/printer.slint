@@ -1,6 +1,8 @@
 // Everything the pages show and every action they can request.
 // Rust fills the properties and handles the callbacks.
 
+export enum Page { status, files, filament, motion, fans, network, system, objects, tune, drying, calibration, stats }
+
 export struct FileItem {
     path: string,
     title: string,
@@ -88,6 +90,11 @@ export global Change {
 }
 
 export global Printer {
+    in-out property <string> fault;
+    out property <bool> can-control: self.control-enabled && self.connected && self.klippy-ready;
+    out property <bool> can-adjust: self.can-control && self.busy == "" && !Dryer.active && Change.step == "" && !Runout.active;
+    out property <bool> can-start: self.can-adjust && !self.job-running;
+    in-out property <bool> dryer-available;
     // Link
     in-out property <bool> connected;
     // false: commands are not sent (development PC talking to a real printer)
@@ -219,10 +226,7 @@ export global Printer {
     // percent
     callback set-speed(int);
     callback set-flow(int);
-    // Only while the print is paused (the runout screen loads and unloads filament)
-    callback paused-gcode(string);
-    // Print the last file again / clear the finished job from the status page
-    callback reprint();
+    // Clear the finished job from the status page
     callback clear-job();
 }
 
@@ -280,6 +284,7 @@ export struct DryPreset {
 }
 
 export global Dryer {
+    in-out property <bool> pending;
     // PLA … PA-CF, in the order of Change.materials
     in-out property <[DryPreset]> presets;
     in-out property <bool> active;

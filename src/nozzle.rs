@@ -16,7 +16,6 @@ use crate::state::PrinterState;
 use crate::task::{self, View};
 use crate::{MainWindow, Printer};
 
-pub const TAG: &str = "nozzle";
 const STEPS: [&str; 6] = [
     "Парковка над лотком",
     "Нагрев",
@@ -56,7 +55,9 @@ pub fn wire(ui: &MainWindow, send: Rc<dyn Fn(Command)>) {
     S.with(|s| s.borrow_mut().send = Some(send));
     let w = ui.as_weak();
     ui.global::<Printer>().on_clean_nozzle(move |temp, prefix| {
-        if let Some(ui) = w.upgrade() {
+        if let Some(ui) = w.upgrade()
+            && ui.global::<crate::Printer>().get_can_start()
+        {
             start(&ui, temp, &prefix);
         }
     });
@@ -83,7 +84,7 @@ fn start(ui: &MainWindow, temp: i32, prefix: &str) {
     });
     let script = format!("{prefix}CLEAR_NOZZLE HOTEND={temp}\nM104 S0\nM106 S0");
     if let Some(send) = send {
-        send(Command::Script { tag: TAG.into(), script });
+        send(Command::Script { tag: crate::link::ScriptTag::Nozzle, script });
     }
     task::open(ui, view());
 }
@@ -174,9 +175,10 @@ fn view() -> View {
         let (hint, state) = match (&s.error, s.done) {
             (Some(e), _) => (format!("Очистка прервалась: {e}"), "failed"),
             (None, true) => ("Сопло очищено, нагрев и обдув выключены.".to_string(), "done"),
-            _ if s.phase <= 3 => {
-                ("Ничего делать не нужно. Сопло горячее, не трогайте его. Остановить: «СТОП» в шапке.".to_string(), "running")
-            }
+            _ if s.phase <= 3 => (
+                "Ничего делать не нужно. Сопло горячее, не трогайте его. Для остановки нажмите «СТОП».".to_string(),
+                "running",
+            ),
             _ => ("Ничего делать не нужно: сопло протирается о щётку.".to_string(), "running"),
         };
         View { title: "Очистка сопла".into(), info: format!("{t}° · {time}"), steps, hint, state }

@@ -1,30 +1,35 @@
 import { Theme } from "theme.slint";
-import { Printer, Screen, Lock } from "printer.slint";
+import { Page, Printer, Screen, Lock } from "printer.slint";
 import { Btn, Card, Choice } from "widgets.slint";
 
 export component SystemPage inherits VerticalLayout {
     // Asks the window for a confirmation: "fw" or "klipper"
     callback ask(string);
-    // 10 calibration, 11 statistics
-    callback open(int);
+    // 5 network, 10 calibration, 11 statistics
+    callback open(Page);
 
-    spacing: 6px;
+    spacing: 4px;
 
     HorizontalLayout {
         height: 36px;
-        spacing: 6px;
+        spacing: 4px;
         Btn {
             text: "Калибровка";
             text-size: 13px;
             clicked => {
-                root.open(10);
+                root.open(Page.calibration);
             }
+        }
+        Btn {
+            width: 64px;
+            text: "Сеть";
+            clicked => { root.open(Page.network); }
         }
         Btn {
             text: "Статистика";
             text-size: 13px;
             clicked => {
-                root.open(11);
+                root.open(Page.stats);
             }
         }
         Btn {
@@ -51,7 +56,7 @@ export component SystemPage inherits VerticalLayout {
                 font-size: 12px;
             }
             HorizontalLayout {
-                height: 28px;
+                height: 30px;
                 spacing: 4px;
                 Choice {
                     text: "1 мин";
@@ -95,7 +100,7 @@ export component SystemPage inherits VerticalLayout {
                 font-size: 12px;
             }
             HorizontalLayout {
-                height: 28px;
+                height: 30px;
                 spacing: 4px;
                 Choice {
                     text: "25%";
@@ -139,8 +144,9 @@ export component SystemPage inherits VerticalLayout {
 
     HorizontalLayout {
         height: 34px;
-        spacing: 6px;
+        spacing: 4px;
         Btn {
+            enabled: Printer.control-enabled && Printer.connected;
             text: "Перезапуск прошивки";
             text-size: 12px;
             clicked => {
@@ -148,6 +154,7 @@ export component SystemPage inherits VerticalLayout {
             }
         }
         Btn {
+            enabled: Printer.control-enabled && Printer.connected;
             text: "Перезапуск Klipper";
             text-size: 12px;
             clicked => {

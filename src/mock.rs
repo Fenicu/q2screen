@@ -5,8 +5,8 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::link::{
-    CalInfo, Command, FileEntry, FileMeta, History, JobStat, LIST_THUMB, LastJob, OnUpdate, Printed, Sender, Thumb,
-    Totals, Update,
+    CalInfo, Command, FileEntry, FileMeta, History, JobStat, LIST_THUMB, LastJob, OnUpdate, Printed, Thumb, Totals,
+    Update,
 };
 use crate::net::{Iface, NetCommand, NetInfo, WifiNet};
 use crate::state::{ObjectInfo, PrinterState};
@@ -90,6 +90,7 @@ fn thumb(path: &str) -> Option<Thumb> {
 pub fn state(scenario: &str) -> PrinterState {
     let mut st = PrinterState {
         connected: scenario != "offline",
+        dryer_targets_known: true,
         klippy_state: "ready".into(),
         nozzle: (24.6, 0.0),
         bed: (23.1, 0.0),
@@ -135,9 +136,18 @@ pub fn state(scenario: &str) -> PrinterState {
         st.position = [118.4, 151.2, 19.2];
         st.slicer_estimate = Some(FILES[0].estimate);
         st.objects = vec![
-            ObjectInfo { name: "baroque_frame_fixed_mesh.stl_id_0_copy_0".into(), bbox: [167.13, 171.09, 218.58, 240.09] },
-            ObjectInfo { name: "baroque_frame_fixed_mesh.stl_id_0_copy_1".into(), bbox: [113.68, 171.09, 165.13, 240.09] },
-            ObjectInfo { name: "baroque_frame_fixed_mesh.stl_id_0_copy_2".into(), bbox: [113.68, 100.09, 165.13, 169.09] },
+            ObjectInfo {
+                name: "baroque_frame_fixed_mesh.stl_id_0_copy_0".into(),
+                bbox: [167.13, 171.09, 218.58, 240.09],
+            },
+            ObjectInfo {
+                name: "baroque_frame_fixed_mesh.stl_id_0_copy_1".into(),
+                bbox: [113.68, 171.09, 165.13, 240.09],
+            },
+            ObjectInfo {
+                name: "baroque_frame_fixed_mesh.stl_id_0_copy_2".into(),
+                bbox: [113.68, 100.09, 165.13, 169.09],
+            },
             ObjectInfo { name: "frame_v3.stl_id_1_copy_0".into(), bbox: [58.68, 195.39, 111.63, 240.09] },
             ObjectInfo { name: "frame_v3.stl_id_1_copy_1".into(), bbox: [58.68, 148.69, 111.63, 193.39] },
             ObjectInfo { name: "frame_v3.stl_id_1_copy_2".into(), bbox: [58.68, 102.00, 111.63, 146.69] },
@@ -316,7 +326,7 @@ pub fn initial(scenario: &str, select: Option<&str>) -> Vec<Update> {
     v.extend(list_thumbs());
     v.extend(last_thumb());
     if let Some(t) = thumb(&st.filename) {
-        v.push(Update::JobThumb { file: st.filename.clone(), thumb: t });
+        v.push(Update::job_thumb(st.filename.clone(), t));
     }
     if let Some(p) = select {
         v.push(Update::Meta(meta(p)));
@@ -326,13 +336,15 @@ pub fn initial(scenario: &str, select: Option<&str>) -> Vec<Update> {
 }
 
 /// Demo printer for the desktop window: answers file requests, simulates the print controls.
-pub fn spawn(scenario: String, on_update: OnUpdate) -> Sender {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Command>();
+pub fn spawn(scenario: String, on_update: OnUpdate) {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Command>(16);
+    tx.try_send(Command::ListFiles).unwrap();
+    on_update(Update::Link(tx.clone(), tx));
     std::thread::spawn(move || {
         let mut st = state(&scenario);
         on_update(Update::State(st.clone()));
         if let Some(t) = thumb(&st.filename) {
-            on_update(Update::JobThumb { file: st.filename.clone(), thumb: t });
+            on_update(Update::job_thumb(st.filename.clone(), t));
         }
         while let Some(cmd) = rx.blocking_recv() {
             match cmd {
@@ -406,11 +418,22 @@ pub fn spawn(scenario: String, on_update: OnUpdate) -> Sender {
                     on_update(Update::State(st.clone()));
                     on_update(Update::Toast("Демо: пластик загружен".into()));
                 }
-                Command::Script { tag, .. } => {
+                Command::Script { tag, script } => {
+                    if matches!(tag, crate::link::ScriptTag::DryStart | crate::link::ScriptTag::DryStop) {
+                        let t = script
+                            .split_once('S')
+                            .and_then(|(_, tail)| tail.lines().next()?.parse().ok())
+                            .unwrap_or(0.0);
+                        st.chamber.1 = t;
+                        st.bed.1 = t;
+                        on_update(Update::State(st.clone()));
+                    }
                     std::thread::sleep(Duration::from_millis(1500));
-                    let lines: &[&str] = match tag.as_str() {
-                        "cal:pid-nozzle" | "cal:pid-bed" => &["// PID parameters: pid_Kp=22.865 pid_Ki=1.292 pid_Kd=101.178"],
-                        "cal:shaper" => &[
+                    let lines: &[&str] = match &tag {
+                        crate::link::ScriptTag::Calibration(kind) if kind.starts_with("pid-") => {
+                            &["// PID parameters: pid_Kp=22.865 pid_Ki=1.292 pid_Kd=101.178"]
+                        }
+                        crate::link::ScriptTag::Calibration(kind) if kind == "shaper" => &[
                             "// Recommended shaper_type_x = mzv, shaper_freq_x = 53.8 Hz",
                             "// Recommended shaper_type_y = ei, shaper_freq_y = 47.2 Hz",
                         ],
@@ -439,7 +462,6 @@ pub fn spawn(scenario: String, on_update: OnUpdate) -> Sender {
             }
         }
     });
-    tx
 }
 
 /// Demo network for the desktop window.
