@@ -163,6 +163,7 @@ pub fn wire(ui: &MainWindow, net: NetSender) {
     crate::stats::wire(ui, Rc::new(send.clone()));
     crate::lock::wire(ui);
     crate::task::wire(ui);
+    crate::level::wire(ui, Rc::new(send.clone()));
     crate::nozzle::wire(ui, Rc::new(send.clone()));
     crate::runout::wire(ui, Rc::new(send.clone()));
 
@@ -385,9 +386,12 @@ pub fn apply(ui: &MainWindow, update: Update) {
                 p.set_fault(text.into());
             }
         }
+        Update::Hardware(sample) => sample.apply(ui),
         Update::State(st) => {
+            crate::level::state(ui, &st);
             if !st.connected {
                 UI.with(|s| s.borrow_mut().sender = None);
+                ui.global::<crate::Hardware>().set_revision(0);
                 ui.set_temp_heater("".into());
                 ui.set_confirm("".into());
             }
@@ -408,6 +412,7 @@ pub fn apply(ui: &MainWindow, update: Update) {
             crate::calib::on_state(ui, &st);
         }
         Update::ScriptDone { tag, error } => match tag {
+            ScriptTag::Level(action) => crate::level::done(ui, action, error),
             ScriptTag::Calibration(kind) => crate::calib::on_script_done(ui, &kind, error),
             ScriptTag::Nozzle => crate::nozzle::on_script_done(ui, error),
             ScriptTag::Runout(step) => crate::runout::on_script_done(ui, step, error),
@@ -421,10 +426,14 @@ pub fn apply(ui: &MainWindow, update: Update) {
             }
         },
         Update::GcodeResponse(line) => {
+            crate::level::response(ui, &line);
             crate::calib::on_response(&line);
             crate::prep::on_response(&line);
         }
-        Update::Calibration(info) => crate::calib::on_info(ui, &info),
+        Update::Calibration(info) => {
+            crate::level::configure(ui, &info);
+            crate::calib::on_info(ui, &info);
+        }
         Update::Totals(t) => crate::stats::on_totals(ui, t),
         Update::Files(files) => {
             UI.with(|s| {

@@ -87,9 +87,11 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
             crate::Page::Drying,
             crate::Page::Calibration,
             crate::Page::Stats,
+            crate::Page::Hardware,
+            crate::Page::Leveling,
         ]
         .get(opts.page as usize)
-        .context("page must be 0..11")?,
+        .context("page must be 0..13")?,
     );
     // Put the lock in place first, then simulate opening a dialog on the locked screen.
     if opts.lock {
@@ -133,6 +135,7 @@ pub fn run(opts: &Options, path: &str) -> anyhow::Result<()> {
     }
 
     match opts.demo.as_deref() {
+        Some("corners") => crate::level::display(&ui, [0.02, 0.07, -0.01, -0.04]),
         Some("nozzle") => crate::nozzle::demo(&ui),
         Some("busy") => crate::task::start_busy(&ui, "Парковка по всем осям"),
         Some("prep") => {

@@ -34,10 +34,14 @@ systemctl is-active --quiet q2screen-preview && fail 'Дождитесь зав�
 python3 - <<'PY'
 import json, urllib.request
 try:
-    with urllib.request.urlopen("http://127.0.0.1:7125/printer/objects/query?print_stats&webhooks",timeout=5) as r:
+    with urllib.request.urlopen("http://127.0.0.1:7125/printer/objects/query?print_stats&webhooks&idle_timeout&bed_screws&extruder=target&heater_bed=target&heater_generic%20chamber=target",timeout=5) as r:
         state=json.load(r)["result"]["status"]
     if state["webhooks"]["state"] != "ready" or state["print_stats"]["state"] not in ("standby","complete","cancelled","error"):
         raise ValueError("Принтер занят или Klipper не готов")
+    if state["idle_timeout"]["state"] not in ("Idle", "Ready") or state.get("bed_screws",{}).get("is_active"):
+        raise ValueError("Идёт движение или регулировка стола")
+    if any(state.get(name,{}).get("target",0) for name in ("extruder","heater_bed","heater_generic chamber")):
+        raise ValueError("Сначала отключите нагрев и завершите сушку")
 except Exception as e:
     raise SystemExit(f"Проверка Moonraker не пройдена: {e}")
 PY

@@ -1,7 +1,7 @@
 // Everything the pages show and every action they can request.
 // Rust fills the properties and handles the callbacks.
 
-export enum Page { status, files, filament, motion, fans, network, system, objects, tune, drying, calibration, stats }
+export enum Page { status, files, filament, motion, fans, network, system, objects, tune, drying, calibration, stats, hardware, leveling }
 
 export struct FileItem {
     path: string,
@@ -92,7 +92,7 @@ export global Change {
 export global Printer {
     in-out property <string> fault;
     out property <bool> can-control: self.control-enabled && self.connected && self.klippy-ready;
-    out property <bool> can-adjust: self.can-control && self.busy == "" && !Dryer.active && Change.step == "" && !Runout.active;
+    out property <bool> can-adjust: self.can-control && self.busy == "" && !Dryer.active && Change.step == "" && !Runout.active && !Level.active;
     out property <bool> can-start: self.can-adjust && !self.job-running;
     in-out property <bool> dryer-available;
     // Link
@@ -410,4 +410,38 @@ export global Runout {
     callback load();
     callback more();
     callback resume();
+}
+
+export global Hardware {
+    in-out property <float> cpu: -1;
+    in-out property <[float]> cores;
+    in-out property <float> usage: -1;
+    in-out property <string> temperature;
+    in-out property <string> memory;
+    in-out property <int> revision;
+}
+
+export global Level {
+    in-out property <bool> pending;
+    in-out property <bool> idle;
+    in-out property <bool> tilt-supported;
+    in-out property <bool> applied;
+    in-out property <bool> layout-known;
+    in-out property <bool> manual;
+    in-out property <bool> auto-supported;
+    in-out property <bool> air-probe;
+    in-out property <bool> clearance;
+    in-out property <bool> show-results;
+    in-out property <[string]> offsets;
+    in-out property <string> span;
+    in-out property <string> note;
+    out property <bool> active: self.pending || self.manual;
+    in-out property <bool> sync-supported;
+    private property <bool> ready: Printer.can-start && self.idle && self.tilt-supported && self.air-probe;
+    out property <bool> can-service: self.can-tilt && self.sync-supported;
+    out property <bool> can-auto: self.ready && self.auto-supported && self.sync-supported;
+    out property <bool> can-probe: self.can-tilt && self.layout-known;
+    out property <bool> can-tilt: self.ready && self.clearance && Printer.nozzle-temp <= 50
+        && Printer.nozzle-target == 0 && Printer.bed-target == 0 && Printer.chamber-target == 0;
+    callback run(string);
 }

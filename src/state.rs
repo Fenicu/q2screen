@@ -16,6 +16,11 @@ pub struct ObjectInfo {
 
 #[derive(Clone, Debug, Default)]
 pub struct PrinterState {
+    pub idle: bool,
+    pub tilt: Option<bool>,
+    pub air_probe: bool,
+    pub manual_level: bool,
+    pub probe_clearance: bool,
     /// WebSocket to Moonraker is up.
     pub connected: bool,
     /// `webhooks.state`: ready, startup, shutdown, error, disconnected.
@@ -102,6 +107,19 @@ impl PrinterState {
         let wh_state = s(webhooks, "state");
         Self {
             connected: true,
+            idle: matches!(s(obj("idle_timeout"), "state").as_str(), "Idle" | "Ready"),
+            tilt: obj("z_tilt").and_then(|o| o.get("applied")).and_then(Value::as_bool),
+            air_probe: s(obj("probe"), "name") == "probe_air",
+            manual_level: obj("bed_screws").is_some_and(|o| o.get("is_active") == Some(&Value::Bool(true))),
+            probe_clearance: (0..2).all(|i| {
+                arr(gm, "homing_origin", i) == Some(0.0)
+                    && arr(th, "axis_minimum", i).is_some_and(|v| v <= 10.)
+                    && arr(th, "axis_maximum", i).is_some_and(|v| v >= 260.)
+            }) && arr(gm, "homing_origin", 2).is_some_and(|z| z.abs() < 2.)
+                && arr(th, "axis_maximum", 2).is_some_and(|v| v >= 20.)
+                && ["extruder", "heater_bed", "heater_generic chamber"]
+                    .iter()
+                    .all(|n| obj(n).and_then(|o| o.get("target")).is_some_and(Value::is_number)),
             dryer_targets_known: ["heater_bed", "heater_generic chamber"]
                 .iter()
                 .all(|name| obj(name).and_then(|o| o.get("target")).is_some_and(Value::is_number)),

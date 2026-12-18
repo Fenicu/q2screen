@@ -8,6 +8,7 @@ use crate::state::PrinterState;
 /// Completion is routed by operation, independently of display strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptTag {
+    Level(crate::level::Action),
     Calibration(String),
     Change(&'static str),
     Runout(&'static str),
@@ -93,6 +94,8 @@ impl Command {
             return false;
         }
         match self {
+            Script { tag: ScriptTag::Level(action), .. } => action.allowed(st),
+            _ if st.manual_level && !st.job_running() => matches!(self, SetLight(_)),
             Resume => st.print_state == "paused",
             Script { tag: ScriptTag::Runout(_), .. } => st.print_state == "paused",
             Pause => st.print_state == "printing",
@@ -288,6 +291,7 @@ pub struct FileMeta {
 /// What the printer and network links report back to the UI.
 #[derive(Debug, Clone)]
 pub enum Update {
+    Hardware(crate::hardware::Sample),
     /// A fresh command route for each connection. Old senders cannot reach a new session.
     Link(Sender, Sender),
     Fault(String),
@@ -328,6 +332,9 @@ pub enum Update {
 /// What the printer is calibrated with now (from `configfile.settings` and `bed_mesh`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CalInfo {
+    pub corners: Option<crate::level::Layout>,
+    pub qidi_auto: bool,
+    pub qidi_sync: bool,
     /// Kp, Ki, Kd
     pub pid_nozzle: Option<[f64; 3]>,
     pub pid_bed: Option<[f64; 3]>,

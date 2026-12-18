@@ -80,6 +80,14 @@ pub(super) fn parse_calibration(result: &Value) -> CalInfo {
         })
         .unwrap_or_default();
     CalInfo {
+        corners: settings.and_then(crate::level::Layout::from_settings),
+        qidi_sync: opt("gcode_macro m4031", "gcode")
+            .and_then(Value::as_str)
+            .is_some_and(|body| body.lines().any(|line| line.split_whitespace().next() == Some("REVERSE_HOMING")))
+            && num("stepper_z", "position_endstop_reverse").is_some_and(|z| z > 30.),
+        qidi_auto: opt("gcode_macro m4029", "gcode")
+            .and_then(Value::as_str)
+            .is_some_and(|s| ["Z_TILT_ADJUST", "BED_MESH_CALIBRATE", "SAVE_CONFIG"].iter().all(|key| s.contains(key))),
         pid_nozzle: pid("extruder"),
         pid_bed: pid("heater_bed"),
         shaper_x: shaper("x"),

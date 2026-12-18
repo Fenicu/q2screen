@@ -90,6 +90,10 @@ fn thumb(path: &str) -> Option<Thumb> {
 pub fn state(scenario: &str) -> PrinterState {
     let mut st = PrinterState {
         connected: scenario != "offline",
+        idle: true,
+        tilt: Some(false),
+        air_probe: true,
+        probe_clearance: true,
         dryer_targets_known: true,
         klippy_state: "ready".into(),
         nozzle: (24.6, 0.0),
@@ -255,6 +259,9 @@ pub fn calibration() -> CalInfo {
             vec![-0.020, -0.014, -0.007, 0.008, 0.025, -0.018],
             vec![-0.145, -0.160, -0.126, -0.177, -0.144, -0.139],
         ],
+        corners: Some(crate::level::Layout::demo()),
+        qidi_auto: true,
+        qidi_sync: true,
         save_pending: false,
     }
 }
@@ -320,6 +327,7 @@ pub fn initial(scenario: &str, select: Option<&str>) -> Vec<Update> {
         Update::State(st.clone()),
         Update::Files(files()),
         Update::History(history()),
+        Update::Hardware(crate::hardware::Sample::demo()),
         Update::Calibration(calibration()),
         Update::Totals(totals()),
     ];
@@ -342,6 +350,7 @@ pub fn spawn(scenario: String, on_update: OnUpdate) {
     on_update(Update::Link(tx.clone(), tx));
     std::thread::spawn(move || {
         let mut st = state(&scenario);
+        on_update(Update::Hardware(crate::hardware::Sample::demo()));
         on_update(Update::State(st.clone()));
         if let Some(t) = thumb(&st.filename) {
             on_update(Update::job_thumb(st.filename.clone(), t));
@@ -429,6 +438,24 @@ pub fn spawn(scenario: String, on_update: OnUpdate) {
                         on_update(Update::State(st.clone()));
                     }
                     std::thread::sleep(Duration::from_millis(1500));
+                    if let crate::link::ScriptTag::Level(a) = tag {
+                        use crate::level::Action;
+                        match a {
+                            Action::Tilt => st.tilt = Some(true),
+                            Action::Service => st.tilt = Some(false),
+                            Action::Auto => {
+                                on_update(Update::GcodeResponse("echo: Bed mesh calibrate complete".into()))
+                            }
+                            Action::Corners => {
+                                for (i, z) in [0.02, 0.07, -0.01, -0.04].into_iter().enumerate() {
+                                    on_update(Update::GcodeResponse(format!("echo: Q2SCREEN_CORNER_{}", i + 1)));
+                                    on_update(Update::GcodeResponse(format!("// Result is z={z:.6}")));
+                                }
+                                on_update(Update::GcodeResponse("echo: Q2SCREEN_CORNER_END".into()));
+                            }
+                        }
+                        on_update(Update::State(st.clone()));
+                    }
                     let lines: &[&str] = match &tag {
                         crate::link::ScriptTag::Calibration(kind) if kind.starts_with("pid-") => {
                             &["// PID parameters: pid_Kp=22.865 pid_Ki=1.292 pid_Kd=101.178"]

@@ -34,6 +34,11 @@ shot dryer            --mock idle --page 9 --dry
 shot calibration      --mock idle --page 10
 shot calibration-run  --mock idle --demo cal-mesh
 shot stats            --mock idle --page 11
+shot hardware         --mock idle --page 12
+shot leveling         --mock idle --page 13
+shot corners          --mock idle --page 13 --demo corners
+shot service-z        --mock idle --page 13 --confirm cal-service
+shot autocal          --mock idle --page 13 --confirm cal-auto
 shot runout           --mock runout --demo runout-insert
 shot runout-load      --mock runout --demo runout-load
 shot klipper-error    --mock shutdown --page 0

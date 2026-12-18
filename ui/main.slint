@@ -1,9 +1,11 @@
+import { HardwarePage } from "hardware.slint";
+import { LevelPage } from "level.slint";
 import { TaskPanel } from "taskpanel.slint";
 import { RunoutPanel } from "runoutpanel.slint";
 import "../assets/fonts/NotoSans-Regular.ttf";
 import "../assets/fonts/NotoSans-Bold.ttf";
 import { Theme } from "theme.slint";
-import { Page, Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout } from "printer.slint";
+import { Level, Hardware, Page, Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout } from "printer.slint";
 import { FaultDialog, StopButton } from "alerts.slint";
 import { Btn, IconBtn } from "widgets.slint";
 import { StatusPage } from "status.slint";
@@ -22,7 +24,7 @@ import { CalibPage } from "calib.slint";
 import { StatsPage } from "stats.slint";
 import { Icons } from "icons.slint";
 
-export { Page, Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout }
+export { Level, Hardware, Page, Printer, FileItem, PrintObject, WifiItem, Net, Screen, Kb, Change, MaterialItem, Dryer, DryPreset, Calib, MeshCell, Stats, StatTile, Lock, Task, TaskStep, Runout }
 
 component NavItem inherits Rectangle {
     // SVG path commands on a 24×24 grid (see icons.slint)
@@ -118,6 +120,10 @@ export component MainWindow inherits Window {
         : root.confirm == "exclude" ? "Исключить «" + root.confirm-label + "»? Эта деталь больше не будет печататься."
         : root.confirm == "forget" ? "Забыть сеть «" + root.confirm-arg + "»?"
         : root.confirm == "reprint" ? "Напечатать «" + root.confirm-label + "» снова? Стол должен быть пустым."
+        : root.confirm == "cal-service" ? "Сервис M4031 дважды опустит стол до нижних упоров и выполнит парковку. Возможен перекос. Стол и пространство под ним свободны?"
+        : root.confirm == "cal-tilt" ? "Пластина установлена, стол пуст, сопло чистое? Принтер выровняет Z датчиком и повторит парковку."
+        : root.confirm == "cal-auto" ? "M4029 включает механическую синхронизацию M4031. Стол 60°, сопло 260°, подача пластика, сброс Z-offset, сетка и перезапуск. Стол пуст?"
+        : root.confirm == "cal-corners" ? "Пластина установлена, стол пуст, сопло чистое? Принтер выровняет Z датчиком и измерит 4 угла без нагрева."
         : root.confirm == "cal-mesh" ? "Снять сетку стола? Стол нагреется до " + Calib.bed-target
             + "°, голова пройдёт по всему столу — он должен быть пустым. В конце прошивка перезапустится."
         : root.confirm == "cal-shaper" ? "Калибровка шейпера: принтер запаркуется и будет трясти голову пару минут. Стол должен быть пустым."
@@ -139,6 +145,14 @@ export component MainWindow inherits Window {
             Net.forget(root.confirm-arg);
         } else if (root.confirm == "reprint") {
             Printer.print-start(root.confirm-arg);
+        } else if (root.confirm == "cal-service") {
+            Level.run("service");
+        } else if (root.confirm == "cal-tilt") {
+            Level.run("tilt");
+        } else if (root.confirm == "cal-corners") {
+            Level.run("corners");
+        } else if (root.confirm == "cal-auto") {
+            Level.run("auto");
         } else if (root.confirm == "cal-mesh") {
             Calib.start("mesh");
         } else if (root.confirm == "cal-shaper") {
@@ -202,7 +216,7 @@ export component MainWindow inherits Window {
             NavItem {
                 icon: Icons.system;
                 label: "Система";
-                active: root.page == Page.network || root.page == Page.system || root.page == Page.calibration || root.page == Page.stats;
+                active: root.page == Page.network || root.page == Page.system || root.page == Page.hardware || root.page == Page.leveling || root.page == Page.calibration || root.page == Page.stats;
                 clicked => {
                     root.page = Page.system;
                 }
@@ -222,17 +236,17 @@ export component MainWindow inherits Window {
                     Text {
                         width: 100%;
                         height: 100%;
-                        text: Printer.busy != "" ? Printer.busy : Printer.state-text;
+                        text: Level.active ? "Выравнивание стола" : Printer.busy != "" ? Printer.busy : Printer.state-text;
                         color: Printer.busy != "" ? Theme.accent : root.state-color;
                         font-size: Printer.busy != "" ? 14px : 17px;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if Task.active: TouchArea {
+                    if Task.active || Level.active: TouchArea {
                         clicked => {
                             Screen.activity();
-                            Task.shown = true;
+                            if (Level.active) { root.page = Page.leveling; } else { Task.shown = true; }
                         }
                     }
                 }
@@ -348,7 +362,19 @@ export component MainWindow inherits Window {
                     width: 100%;
                     height: 100%;
                 }
+                if root.page == Page.hardware: HardwarePage {
+                    width: 100%;
+                    height: 100%;
+                    back => { root.page = Page.system; }
+                }
+                if root.page == Page.leveling: LevelPage {
+                    width: 100%;
+                    height: 100%;
+                    ask(kind) => { root.confirm = kind; }
+                    back => { root.page = Page.calibration; Calib.refresh(); }
+                }
                 if root.page == Page.calibration: CalibPage {
+                    level => { root.page = Page.leveling; Calib.refresh(); }
                     width: 100%;
                     height: 100%;
                     ask(kind) => {
@@ -869,12 +895,17 @@ export component MainWindow inherits Window {
                             : root.confirm == "exclude" ? "Исключить"
                             : root.confirm == "forget" ? "Забыть"
                             : root.confirm == "cal-save" ? "Сохранить"
+                            : root.confirm == "cal-service" ? "Синхронизировать"
                             : self.normal ? "Начать" : "Перезапустить";
                         text-size: 13px;
-                        enabled: root.confirm == "forget" || (self.normal ? Printer.can-start
+                        enabled: root.confirm == "cal-service" ? Level.can-service
+                            : root.confirm == "cal-tilt" ? Level.can-tilt
+                            : root.confirm == "cal-corners" ? Level.can-probe
+                            : root.confirm == "cal-auto" ? Level.can-auto
+                            : root.confirm == "forget" || (self.normal ? Printer.can-start
                             : Printer.control-enabled && Printer.connected);
-                        base: self.normal ? Theme.accent : Theme.danger;
-                        fg: self.normal ? Theme.on-accent : Theme.text;
+                        base: self.normal && root.confirm != "cal-service" ? Theme.accent : Theme.danger;
+                        fg: self.normal && root.confirm != "cal-service" ? Theme.on-accent : Theme.text;
                         clicked => {
                             root.do-confirm();
                         }

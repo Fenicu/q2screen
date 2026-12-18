@@ -4,7 +4,7 @@ set -euo pipefail
 base=$(cd "$(dirname "$0")" && pwd)
 usage() {
     cat <<'HELP'
-q2screen 0.5.0 • QIDI Q2
+q2screen 0.6.0 • QIDI Q2
   ./q2screen.sh                         интерактивное меню
   ./q2screen.sh check   mks@192.168.1.50  проверить принтер
   ./q2screen.sh try     mks@192.168.1.50  попробовать на 3 минуты

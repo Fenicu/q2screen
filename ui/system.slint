@@ -5,7 +5,7 @@ import { Btn, Card, Choice } from "widgets.slint";
 export component SystemPage inherits VerticalLayout {
     // Asks the window for a confirmation: "fw" or "klipper"
     callback ask(string);
-    // 5 network, 10 calibration, 11 statistics
+    // Secondary pages
     callback open(Page);
 
     spacing: 4px;
@@ -15,26 +15,31 @@ export component SystemPage inherits VerticalLayout {
         spacing: 4px;
         Btn {
             text: "Калибровка";
-            text-size: 13px;
+            text-size: 12px;
             clicked => {
                 root.open(Page.calibration);
             }
         }
         Btn {
-            width: 64px;
+            width: 53px;
             text: "Сеть";
             clicked => { root.open(Page.network); }
         }
         Btn {
+            text: "Нагрузка";
+            text-size: 12px;
+            clicked => { root.open(Page.hardware); }
+        }
+        Btn {
             text: "Статистика";
-            text-size: 13px;
+            text-size: 12px;
             clicked => {
                 root.open(Page.stats);
             }
         }
         Btn {
             text: Lock.enabled ? "Убрать PIN" : "Задать PIN";
-            text-size: 13px;
+            text-size: 12px;
             clicked => {
                 if (Lock.enabled) {
                     Lock.disable();

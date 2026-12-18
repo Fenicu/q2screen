@@ -5,6 +5,8 @@ mod display;
 mod dryer;
 #[cfg(test)]
 mod flow_tests;
+mod hardware;
+mod level;
 mod link;
 mod lock;
 mod material;
@@ -40,7 +42,7 @@ q2screen [options]
   --net MODE          network page: local (wpa_supplicant on this machine) | mock | none
   --settings FILE     screen settings (default ~/.config/q2screen/settings.json)
   --snapshot FILE     render one 480x272 frame to a PNG and exit
-    --page N          0 status, 1 files, 2 filament, 3 motion, 4 fans, 5 network, 6 system, 7 objects, 8 tune, 9 dryer, 10 calibration, 11 stats
+    --page N          0 status, 1 files, 2 filament, 3 motion, 4 fans, 5 network, 6 system, 7 objects, 8 tune, 9 dryer, 10 calibration, 11 stats, 12 hardware, 13 leveling
     --select PATH     open this file's card on the files page
     --confirm KIND    cancel | estop | fw | klipper | exclude:NAME | forget:SSID | reprint:FILE
     --wifi SSID       show the password keyboard for this network
@@ -51,7 +53,7 @@ q2screen [options]
     --preview         show the printing model full screen
     --lock            show the lock screen (PIN 1234)
     --dry             show a filament drying in progress
-    --demo NAME       show a job screen: nozzle, runout-unload/insert/load/check, cal-mesh, cal-shaper, busy, prep";
+    --demo NAME       show a job screen: corners, nozzle, runout-unload/insert/load/check, cal-mesh, cal-shaper, busy, prep";
 
 pub struct Options {
     pub url: String,

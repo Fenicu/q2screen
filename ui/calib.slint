@@ -6,11 +6,12 @@ import { Btn, Card, Choice } from "widgets.slint";
 export component CalibPage inherits HorizontalLayout {
     // Mesh and shaper move the toolhead over the bed, saving restarts Klipper: the window asks
     callback ask(string);
+    callback level();
 
     property <bool> free: Printer.can-start;
     property <int> rows: Calib.mesh-cols > 0 ? Calib.mesh.length / Calib.mesh-cols : 0;
     property <length> cell-w: 168px / max(1, Calib.mesh-cols);
-    property <length> cell-h: min(19px, 114px / max(1, root.rows));
+    property <length> cell-h: min(15px, 90px / max(1, root.rows));
 
     spacing: 6px;
 
@@ -52,7 +53,14 @@ export component CalibPage inherits HorizontalLayout {
                 vertical-stretch: 1;
             }
             Btn {
-                height: 30px;
+                height: 33px;
+                text: "Выравнивание";
+                base: Theme.accent;
+                fg: Theme.on-accent;
+                clicked => { root.level(); }
+            }
+            Btn {
+                height: 32px;
                 text: Calib.running == "mesh" ? "Снимаю сетку…" : "Снять сетку при " + Calib.bed-target + "°";
                 text-size: 12px;
                 enabled: root.free;

@@ -24,6 +24,10 @@ use thumbnails::fetch_thumb;
 /// Printer objects the screen needs (`null` = all fields).
 const OBJECTS: &[&str] = &[
     "webhooks",
+    "bed_screws",
+    "probe",
+    "z_tilt",
+    "idle_timeout",
     "print_stats",
     "display_status",
     "extruder",
@@ -98,6 +102,8 @@ pub async fn fetch_once(url: &str, select: Option<&str>) -> anyhow::Result<Vec<U
 
 #[derive(Debug)]
 enum Pending {
+    Hardware,
+    LevelStatus(crate::link::ScriptTag),
     Info,
     Subscribe,
     Files,
@@ -128,7 +134,9 @@ impl Drop for Rpc {
         let lost = "Связь прервана. Результат неизвестен";
         for (_, pending) in self.pending.drain() {
             (self.on_update)(match pending {
-                Pending::Script(tag) => Update::ScriptDone { tag, error: Some(lost.into()) },
+                Pending::LevelStatus(tag) | Pending::Script(tag) => {
+                    Update::ScriptDone { tag, error: Some(lost.into()) }
+                }
                 Pending::PrintStart => Update::Fault(format!("Запуск печати: {lost}")),
                 Pending::Resume => Update::ResumeFailed(lost.into()),
                 Pending::Action(desc) => Update::Fault(format!("{desc}: {lost}")),
@@ -199,6 +207,11 @@ async fn session(
     publish(&status, "", &job_meta);
     timeout(Duration::from_secs(3), tx.send(rpc.request("server.info", json!({}), Pending::Info))).await??;
 
+    if once {
+        timeout(Duration::from_secs(3), tx.send(rpc.request("machine.proc_stats", json!({}), Pending::Hardware)))
+            .await??;
+        timeout(Duration::from_secs(3), tx.send(to_request(&mut rpc, Command::QueryCalibration))).await??;
+    }
     let mut downloads = tokio::task::JoinSet::new();
     let mut last_seen = Instant::now();
     let mut ping = tokio::time::interval(PING_EVERY);
@@ -252,7 +265,7 @@ async fn session(
                             Pending::PrintStart => on_update(Update::Fault(format!("Запуск печати: {msg}"))),
                             Pending::Resume => on_update(Update::ResumeFailed(msg.into())),
                             Pending::Action(desc) => on_update(Update::Fault(format!("{desc}: {}", short(msg)))),
-                            Pending::Script(tag) => {
+                            Pending::LevelStatus(tag) | Pending::Script(tag) => {
                                 on_update(Update::ScriptDone { tag: tag.clone(), error: Some(short(msg)) })
                             }
                             Pending::Meta(path) => on_update(Update::Fault(format!("{path}: {msg}"))),
@@ -263,6 +276,15 @@ async fn session(
                     }
                     let result = v.get("result").cloned().unwrap_or(Value::Null);
                     match what {
+                        Pending::Hardware => on_update(Update::Hardware(crate::hardware::Sample::parse(&result))),
+                        Pending::LevelStatus(tag) => {
+                            let error = if let Some(fields)=result.get("status").and_then(Value::as_object) {
+                                merge(&mut status,fields);
+                                publish(&status,&klippy_state,&job_meta);
+                                None
+                            } else {Some("Нет статуса выравнивания".into())};
+                            on_update(Update::ScriptDone{tag,error});
+                        }
                         Pending::Info => {
                             klippy_state = result.get("klippy_state").and_then(Value::as_str).unwrap_or("").to_string();
                             log::info!("klippy_state: {klippy_state}");
@@ -350,6 +372,11 @@ async fn session(
                         Pending::Action(desc) => log::info!("done: {desc}"),
                         Pending::Calibration => on_update(Update::Calibration(parse_calibration(&result))),
                         Pending::Totals => on_update(Update::Totals(parse_totals(&result))),
+                        Pending::Script(tag @ crate::link::ScriptTag::Level(crate::level::Action::Tilt)) => {
+                            // Confirm applied status after M400, even if the notification is late.
+                            let request=rpc.request("printer.objects.query",json!({"objects":{"bed_screws":null,"z_tilt":null,"idle_timeout":null}}),Pending::LevelStatus(tag));
+                            timeout(Duration::from_secs(3),tx.send(request)).await??;
+                        }
                         Pending::Script(tag) => {
                             log::info!("done: script {tag:?}");
                             on_update(Update::ScriptDone { tag, error: None });
@@ -359,6 +386,11 @@ async fn session(
                 }
 
                 match v.get("method").and_then(Value::as_str).unwrap_or("") {
+                    "notify_proc_stat_update" => {
+                        if let Some(sample)=v.pointer("/params/0") {
+                            on_update(Update::Hardware(crate::hardware::Sample::parse(sample)));
+                        }
+                    }
                     "notify_status_update" => {
                         if let Some(diff) = v.pointer("/params/0").and_then(Value::as_object) {
                             merge(&mut status, diff);

@@ -1,0 +1,106 @@
+import { Theme } from "theme.slint";
+import { Level, Printer } from "printer.slint";
+import { Btn, Card } from "widgets.slint";
+
+export component LevelPage inherits VerticalLayout {
+    callback ask(string);
+    callback back();
+    spacing: 5px;
+    HorizontalLayout {
+        height: 34px;
+        spacing: 5px;
+        Text {
+            text: Level.show-results ? "Проверка четырёх углов" : "Выравнивание стола";
+            color: Theme.text;
+            vertical-alignment: center;
+            font-size: 16px;
+            font-weight: 700;
+            horizontal-stretch: 1;
+        }
+        if !Level.show-results: Btn {
+            width: 94px;
+            text: "Сервис Z";
+            enabled: Level.can-service;
+            clicked => { root.ask("cal-service"); }
+        }
+        Btn {
+            width: 82px;
+            text: "Назад";
+            clicked => {
+                if (Level.show-results) { Level.show-results = false; }
+                else { root.back(); }
+            }
+        }
+    }
+    if !Level.show-results: VerticalLayout {
+        spacing: 5px;
+        for i in [0,1,2]: Btn {
+            text: i == 0 ? "Автокалибровка QIDI" : i == 1 ? "Выровнять Z" : "Измерить четыре угла";
+            base: i == 0 ? Theme.accent : Theme.card2;
+            fg: i == 0 ? Theme.on-accent : Theme.text;
+            enabled: i == 0 ? Level.can-auto : i == 1 ? Level.can-tilt : Level.can-probe;
+            vertical-stretch: 1;
+            clicked => { root.ask(i == 0 ? "cal-auto" : i == 1 ? "cal-tilt" : "cal-corners"); }
+        }
+        Text {
+            height: 34px;
+            text: Level.pending ? Level.note : !Printer.can-control ? "Управление недоступно"
+                : !Printer.can-start || !Level.idle ? "Дождитесь окончания операции"
+                : Level.note != "" ? Level.note
+                : !Level.tilt-supported ? "В конфигурации отсутствует z_tilt"
+                : !Level.air-probe || !Level.layout-known || !Level.clearance ? "Проверьте конфигурацию датчика и координаты углов"
+                : !Level.can-probe ? "Отключите нагрев и дождитесь охлаждения сопла до 50 °C"
+                : Level.applied ? "Коррекция Z применена" : "Перед началом освободите стол и очистите сопло";
+            color: Level.pending ? Theme.accent : Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
+    if Level.show-results: HorizontalLayout {
+        spacing: 8px;
+        Card {
+            width: 202px;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 5px;
+                Text { text: "Задняя сторона"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                for row in [0,1]: HorizontalLayout {
+                    spacing: 5px;
+                    for col in [0,1]: Rectangle {
+                        property <int> idx: row == 0 ? 3 - col : col;
+                        background: Theme.card2;
+                        border-radius: 6px;
+                        Text {
+                            text: Level.offsets.length == 4 ? Level.offsets[parent.idx] : "—";
+                            color: self.text.starts-with("-") ? Theme.info : Theme.accent;
+                            font-size: 18px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Text { text: "Передняя сторона"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            Text { text: "Перепад высот"; color: Theme.muted; font-size: 13px; }
+            Text { text: Level.span; color: Theme.text; font-size: 24px; font-weight: 700; }
+            Text {
+                text: "Отклонения от средней высоты в мм. Плюс — выше, минус — ниже.";
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            Btn {
+                height: 38px;
+                text: "Измерить ещё раз";
+                enabled: Level.can-probe;
+                clicked => { root.ask("cal-corners"); }
+            }
+        }
+    }
+}

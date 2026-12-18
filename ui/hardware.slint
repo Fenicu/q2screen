@@ -1,0 +1,83 @@
+import { Theme } from "theme.slint";
+import { Printer, Hardware } from "printer.slint";
+import { Btn, Card, Bar } from "widgets.slint";
+
+component Gauge inherits VerticalLayout {
+    in property <float> value;
+    in property <string> label;
+    spacing: 4px;
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.value >= 0 ? round(root.value) + "%" : "—";
+            color: Theme.accent;
+            font-weight: 700;
+            font-size: 15px;
+            horizontal-alignment: right;
+        }
+    }
+    Bar { value: root.value / 100; }
+}
+
+export component HardwarePage inherits VerticalLayout {
+    callback back();
+    spacing: 6px;
+    HorizontalLayout {
+        height: 34px;
+        Text {
+            text: "Нагрузка контроллера";
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Btn { width: 82px; text: "Назад"; clicked => { root.back(); } }
+    }
+    if !Printer.connected || Hardware.revision == 0: Card {
+        Text {
+            text: Printer.connected ? "Ждём данные Moonraker…" : "Нет связи с Moonraker";
+            color: Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if Printer.connected && Hardware.revision != 0: HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout {
+            spacing: 6px;
+            Card {
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 5px;
+                    Gauge { label: "Процессор"; value: Hardware.cpu; }
+                    Text { text: "Температура  " + Hardware.temperature; font-size: 13px; color: Theme.muted; }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 9px;
+                    spacing: 5px;
+                    Gauge { label: "Память"; value: Hardware.usage; }
+                    Text { text: Hardware.memory; font-size: 13px; color: Theme.muted; }
+                }
+            }
+        }
+        Card {
+            width: 186px;
+            VerticalLayout {
+                padding: 9px;
+                spacing: 5px;
+                for c[i] in Hardware.cores: Gauge {
+                    label: "Ядро " + (i + 1);
+                    value: c;
+                }
+            }
+        }
+    }
+}

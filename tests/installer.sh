@@ -8,7 +8,7 @@ touch /dev/dri/card0 /dev/input/by-path/i2c-test-event /tmp/makerbase-client /tm
 echo '{"brightness":60}' >/tmp/old/settings.json
 export PATH=/tmp/stubs:$PATH Q2_BIN=/tmp/testbin Q2_YES=1
 printf '#!/bin/sh\necho aarch64\n' >/tmp/stubs/uname
-printf '#!/bin/sh\necho q2screen 0.5.0\n' >"$Q2_BIN"
+printf '#!/bin/sh\necho q2screen 0.6.0\n' >"$Q2_BIN"
 printf '#!/bin/sh\nexit 0\n' >/tmp/stubs/sleep
 cat >/tmp/stubs/systemctl <<'STUB'
 #!/usr/bin/env bash
@@ -42,7 +42,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         state=b'printing' if os.path.exists('/tmp/printing') else b'standby'
-        self.wfile.write(b'{"result":{"status":{"webhooks":{"state":"ready"},"print_stats":{"state":"'+state+b'"}}}}')
+        motion=b'Printing' if os.path.exists('/tmp/moving') else b'Ready'
+        self.wfile.write(b'{"result":{"status":{"idle_timeout":{"state":"'+motion+b'"},"webhooks":{"state":"ready"},"print_stats":{"state":"'+state+b'"}}}}')
 server=http.server.HTTPServer(('127.0.0.1',7125),Handler)
 open('/tmp/listening','w').close()
 server.serve_forever()
@@ -54,6 +55,9 @@ touch /tmp/printing
 if ./q2screen.sh install --local; then exit 1; fi
 [[ -e /tmp/makerbase-client && ! -e /opt/q2screen/q2screen ]]
 rm /tmp/printing
+touch /tmp/moving
+if ./q2screen.sh install --local; then exit 1; fi
+rm /tmp/moving
 ./q2screen.sh try --local
 [[ -e /tmp/makerbase-client && ! -e /run/systemd/system/q2screen-preview.service ]]
 ./q2screen.sh install --local
